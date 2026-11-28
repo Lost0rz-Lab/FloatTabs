@@ -66,12 +66,14 @@ private final class FullscreenSourceRootView: NSView {
         resizeReadout: ResizeReadoutView,
         shellWindow: NSWindow,
         onResizeEnded: @escaping () -> Void,
-        onMoveEnded: @escaping () -> Void
+        onMoveEnded: @escaping () -> Void,
+        onWindowSizeMenu: @escaping () -> NSMenu?
     ) {
         super.init(frame: .zero)
 
         let edgeDragView = WebSourceEdgeDragView(targetWindow: shellWindow)
         edgeDragView.onMoveEnded = onMoveEnded
+        edgeDragView.onWindowSizeMenu = onWindowSizeMenu
         topLeftResizeHandle.resizeTargetWindow = shellWindow
         topRightResizeHandle.resizeTargetWindow = shellWindow
         resizeHandle.resizeTargetWindow = shellWindow
@@ -168,6 +170,7 @@ final class WebSourceEdgeDragView: NSView {
     private var startingWindowOrigin: NSPoint?
     private var startingDisplayID: CGDirectDisplayID?
     var onMoveEnded: (() -> Void)?
+    var onWindowSizeMenu: (() -> NSMenu?)?
 
     init(targetWindow: NSWindow) {
         self.targetWindow = targetWindow
@@ -185,6 +188,15 @@ final class WebSourceEdgeDragView: NSView {
         guard frame.contains(point) else { return nil }
         let localPoint = convert(point, from: superview)
         return Self.dragRects(in: bounds).contains(where: { $0.contains(localPoint) }) ? self : nil
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onWindowSizeMenu?()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = menu(for: event) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -380,6 +392,7 @@ final class FullscreenSourceHostController {
     var onSourceRebuildRequired: (() -> Void)?
     var onResizeEnded: (() -> Void)?
     var onMoveEnded: (() -> Void)?
+    var onWindowSizeMenu: (() -> NSMenu?)?
 
     var isSessionLocked: Bool {
         sessionState.locksSourceHost
@@ -438,6 +451,9 @@ final class FullscreenSourceHostController {
             },
             onMoveEnded: { [weak self] in
                 self?.onMoveEnded?()
+            },
+            onWindowSizeMenu: { [weak self] in
+                self?.onWindowSizeMenu?()
             }
         )
         attachSourceWindowToShell()

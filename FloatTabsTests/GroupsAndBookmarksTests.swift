@@ -717,6 +717,39 @@ final class GroupsAndBookmarksTests: XCTestCase {
         XCTAssertNil(updated.browserProfileID)
     }
 
+    func testCompactRailKeepsFourGroupsVisibleAndNonOverlapping() {
+        let zone = ExternalControlZoneView(frame: NSRect(x: 0, y: 0, width: 76, height: 424))
+        let ids = (0..<3).map { _ in UUID() }
+        let options = [WebAppGroupMenuOption(id: nil, name: "Default", borderTheme: nil,
+                                             customBorderColorHex: nil, isDefault: true, isActive: false, slotCount: 0)]
+            + ids.enumerated().map { index, id in
+                WebAppGroupMenuOption(id: id, name: "Group \(index)", borderTheme: .green,
+                                      customBorderColorHex: nil, isDefault: false, isActive: index == 2, slotCount: 0)
+            }
+        let store = TabStore(repository: MemoryProfileRepository())
+        let profiles = (0..<12).compactMap { index in
+            store.add(name: "Tab \(index)", homeURL: URL(string: "https://example.com/\(index)")!)
+        }
+        zone.apply(profiles: profiles, activeTabID: profiles.first?.id)
+        zone.setGroupsSnapshot(options: options, activeGroupID: ids.last)
+        zone.layoutSubtreeIfNeeded()
+        XCTAssertTrue(zone.isUsingCompactLayout)
+        let controls = zone.visibleGroupControlsForTesting
+        XCTAssertEqual(controls.count, 4)
+        XCTAssertTrue(controls.contains { $0.option.id == ids.last && !$0.isHidden })
+        for (index, first) in controls.enumerated() {
+            XCTAssertFalse(first.isHidden)
+            XCTAssertTrue(zone.bounds.contains(first.frame))
+            for second in controls.dropFirst(index + 1) {
+                XCTAssertFalse(first.frame.intersects(second.frame))
+            }
+        }
+        zone.frame.size.height = 1200
+        zone.needsLayout = true
+        zone.layoutSubtreeIfNeeded()
+        XCTAssertEqual(zone.visibleGroupControlsForTesting.count, 4)
+    }
+
     func testFifthHiddenGroupWithUnreadShowsOverflowUnreadIndicatorOnVisibleGroupControls() {
         let zone = ExternalControlZoneView(frame: NSRect(x: 0, y: 0, width: 120, height: 600))
         let hiddenGroupID = UUID()

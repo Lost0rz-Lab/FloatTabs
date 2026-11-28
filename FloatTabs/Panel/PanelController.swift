@@ -1472,6 +1472,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             self.clampPanelToConnectedScreens()
             self.persistPanelFrame()
         }
+        sourceHostController.onWindowSizeMenu = { [weak self] in
+            self?.makeWindowEdgeSizeMenu()
+        }
         rootView.fullscreenExitPlaceholderView.onExitFullscreen = { [weak self] in
             self?.sourceHostController.requestFullscreenExit()
         }
@@ -3347,6 +3350,10 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     var debugAppliedBorderTheme: PanelBorderTheme { rootView.interactionBorderView.appliedThemeForTesting }
 
+    func debugWindowEdgeSizeMenu() -> NSMenu? {
+        sourceHostController.onWindowSizeMenu?()
+    }
+
     var debugPanelFrame: NSRect {
         panel.frame
     }
@@ -3674,6 +3681,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     @objc private func fixedWindowSizeDidChange(_ notification: Notification) {
+        synchronizeWindowSizeMode()
         guard !isCommittingManualResize,
               preferencesStore.windowSizeMode == .fixed else { return }
         applySharedFixedViewport(resolvedFixedViewport(), animated: panel.isVisible)
@@ -3721,9 +3729,125 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func synchronizeWindowSizeMode() {
-        rootView.externalControlZoneView.setWindowSizeEditingEnabled(
-            preferencesStore.windowSizeMode == .perWebApp
+        rootView.externalControlZoneView.setWindowSizeContext(
+            sharedPreset: preferencesStore.windowSizeMode == .fixed ? preferencesStore.fixedViewportPreset : nil
         )
+    }
+
+    private func makeWindowEdgeSizeMenu() -> NSMenu? {
+        guard !sourceHostController.isSessionLocked else { return nil }
+        let fixed = preferencesStore.windowSizeMode == .fixed
+        let current = fixed ? preferencesStore.fixedViewportPreset : tabStore.activeProfile?.renderingProfile.sizePreset.presentationPreset
+        let menu = NSMenu(title: L10n.tr("Window", "窗口"))
+        if let current {
+            let item = NSMenuItem(title: L10n.tr("Window Size", "窗口尺寸"), action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: item.title)
+            for preset in SimpleViewportPreset.selectableCases {
+                let option = NSMenuItem(title: preset == .custom ? L10n.tr("Custom…", "自定义…") : preset.menuTitle,
+                                        action: #selector(setWindowEdgeSizeFromMenu(_:)), keyEquivalent: "")
+                option.target = self
+                option.representedObject = preset.rawValue
+                option.state = preset == current ? .on : .off
+                submenu.addItem(option)
+            }
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        if preferencesStore.isTabRailCollapsed {
+            let show = NSMenuItem(title: L10n.tr("Show Tab Rail", "显示标签栏与分组"),
+                                  action: #selector(showTabRailFromMenu(_:)), keyEquivalent: "")
+            show.target = self
+            menu.addItem(show)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    @objc private func setWindowEdgeSizeFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = SimpleViewportPreset(rawValue: raw) else { return }
+        applyWindowSizePreset(preset, to: tabStore.activeTabID)
+    }
+
+    @objc private func showTabRailFromMenu(_ sender: NSMenuItem) {
+        setTabRailCollapsed(false, animated: true)
+    }
+
+    private func applyWindowSizePreset(_ preset: SimpleViewportPreset, to slotID: UUID?) {
+        guard !sourceHostController.isSessionLocked else { return }
+        if preset == .custom {
+            presentCustomWindowSizeEditor(slotID: slotID)
+            return
+        }
+        guard let size = preset.size else { return }
+        if preferencesStore.windowSizeMode == .fixed {
+            preferencesStore.fixedViewportSize = size
+            return
+        }
+        guard let slotID, let profile = tabStore.profiles.first(where: { $0.id == slotID }) else { return }
+        let updated = profile.renderingProfile.settingSimplePreset(preset)
+        guard tabStore.updateRenderingProfile(id: slotID, renderingProfile: updated) else { return }
+        if tabStore.activeTabID == slotID {
+            applyPreferredViewport(resolvedViewport(updated))
+        }
+    }
+
+    private func presentCustomWindowSizeEditor(slotID: UUID?) {
+        guard let modalHost = modalPresentationHostWindow(), modalHost.attachedSheet == nil,
+              let display = sizingVisibleFrame else { return }
+        let mode = preferencesStore.windowSizeMode
+        let initial: ViewportFraction
+        if mode == .fixed {
+            initial = preferencesStore.fixedViewportFraction ?? ViewportFraction(viewport: resolvedFixedViewport(on: display), visibleFrame: display)
+        } else {
+            guard let slotID, let profile = tabStore.profiles.first(where: { $0.id == slotID }) else { return }
+            initial = profile.renderingProfile.customViewportFraction ?? ViewportFraction(viewport: resolvedViewport(profile.renderingProfile, on: display), visibleFrame: display)
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.tr("Custom Window Size", "自定义窗口尺寸")
+        alert.informativeText = L10n.tr("Enter width and height as percentages of the usable display (5–100%).", "请输入屏幕可用区域的宽度和高度百分比（5–100%）。")
+        let width = NSTextField(string: String(format: "%.2f", Double(initial.width * 100)))
+        let height = NSTextField(string: String(format: "%.2f", Double(initial.height * 100)))
+        width.setAccessibilityLabel(L10n.tr("Width percent", "宽度百分比"))
+        height.setAccessibilityLabel(L10n.tr("Height percent", "高度百分比"))
+        let row = NSStackView(views: [NSTextField(labelWithString: L10n.tr("Width %", "宽度 %")), width,
+                                      NSTextField(labelWithString: L10n.tr("Height %", "高度 %")), height])
+        row.orientation = .horizontal
+        row.spacing = 8
+        width.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        height.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        row.frame = NSRect(x: 0, y: 0, width: 290, height: 26)
+        alert.accessoryView = row
+        alert.addButton(withTitle: L10n.tr("Apply", "应用"))
+        alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
+        beginRailModalInteraction()
+        alert.beginSheetModal(for: modalHost) { [weak self] response in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.endRailModalInteraction()
+                guard response == .alertFirstButtonReturn, self.preferencesStore.windowSizeMode == mode,
+                      !self.sourceHostController.isSessionLocked else { return }
+                guard let w = Double(width.stringValue), let h = Double(height.stringValue),
+                      w.isFinite, h.isFinite, (5...100).contains(w), (5...100).contains(h) else {
+                    NSSound.beep()
+                    return
+                }
+                let fraction = ViewportFraction(width: w / 100, height: h / 100)
+                if mode == .fixed {
+                    self.preferencesStore.fixedViewportFraction = fraction
+                    return
+                }
+                guard let slotID, let profile = self.tabStore.profiles.first(where: { $0.id == slotID }) else { return }
+                let reference = self.sizingVisibleFrame ?? display
+                let viewport = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
+                    legacySize: profile.renderingProfile.viewportSize, visibleFrame: reference)
+                var updated = profile.renderingProfile.settingViewport(viewport)
+                updated.customViewportFraction = fraction
+                guard self.tabStore.updateRenderingProfile(id: slotID, renderingProfile: updated) else { return }
+                if self.tabStore.activeTabID == slotID {
+                    self.applyPreferredViewport(self.resolvedViewport(updated))
+                }
+            }
+        }
     }
 
     private func configureSlotInteractions() {
@@ -3756,17 +3880,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             )
         }
         rail.onSetWindowSize = { [weak self] id, preset in
-            guard let self,
-                  self.preferencesStore.windowSizeMode == .perWebApp,
-                  let profile = self.tabStore.profiles.first(where: { $0.id == id }),
-                  preset.size != nil,
-                  self.tabStore.updateRenderingProfile(
-                    id: id,
-                    renderingProfile: profile.renderingProfile.settingSimplePreset(preset)
-                  ) else { return }
-            if self.tabStore.activeTabID == id {
-                self.applyPreferredViewport(self.resolvedViewport(profile.renderingProfile.settingSimplePreset(preset)))
-            }
+            self?.applyWindowSizePreset(preset, to: id)
         }
         rail.onSetZoom = { [weak self] id, zoom in
             _ = self?.tabStore.updateZoom(id: id, zoom: zoom)

@@ -994,7 +994,7 @@ final class ExternalControlZoneView: NSView {
     private var trackingAreaReference: NSTrackingArea?
     private var pointerLocation: NSPoint?
     private var pointerY: CGFloat?
-    private var windowSizeEditingEnabled = true
+    private var sharedWindowSizePreset: SimpleViewportPreset?
     private var browserProfileMenuOptions: [BrowserProfileMenuOption] = [.defaultProfile()]
     private var browserProfileAssignmentEnabled = true
     private var browserProfileDuplicationEnabled = true
@@ -1217,10 +1217,10 @@ final class ExternalControlZoneView: NSView {
         setAttentionStyle(preferencesStore.attentionStyle, palette: preferencesStore.attentionPalette)
     }
 
-    func setWindowSizeEditingEnabled(_ enabled: Bool) {
-        windowSizeEditingEnabled = enabled
+    func setWindowSizeContext(sharedPreset: SimpleViewportPreset?) {
+        sharedWindowSizePreset = sharedPreset
         for tab in tabViews.values {
-            tab.setWindowSizeEditingEnabled(enabled)
+            tab.setWindowSizeContext(sharedPreset: sharedPreset)
         }
     }
 
@@ -1472,7 +1472,7 @@ final class ExternalControlZoneView: NSView {
         let view = ExternalWebAppTabView(slotID: id)
         view.setAttentionStyle(attentionStyle, palette: attentionPalette)
         view.setHoverInteractionSuspended(isModalPresentationActive)
-        view.setWindowSizeEditingEnabled(windowSizeEditingEnabled)
+        view.setWindowSizeContext(sharedPreset: sharedWindowSizePreset)
         view.setBrowserProfileMenuSnapshot(
             options: browserProfileMenuOptions,
             assignmentEnabled: browserProfileAssignmentEnabled,
@@ -1745,12 +1745,23 @@ final class ExternalControlZoneView: NSView {
         return owners
     }
 
+    private var compactGroupCapacity: Int {
+        guard !groupControls.isEmpty else { return 0 }
+        let pitch = ExternalTabMetrics.systemControlHeight + ExternalTabMetrics.systemControlGap
+        let overflowReserve = profiles.count > 1 ? ExternalTabMetrics.systemControlHeight + ExternalTabMetrics.addGap : 0
+        let topReserve = tabEndY(for: min(profiles.count, 1)) + overflowReserve
+            + ExternalTabMetrics.addHeight + ExternalTabMetrics.addGap
+        let available = bounds.height - ExternalTabMetrics.systemControlBottomOffset
+            - ExternalTabMetrics.systemControlHeight - topReserve
+        let rows = Int(max(0, floor(available / pitch)))
+        return min(groupControls.count, 4, max(1, rows))
+    }
+
     private var compactControlsTopY: CGFloat {
         max(
-            bounds.height
-                - ExternalTabMetrics.systemControlBottomOffset
+            bounds.height - ExternalTabMetrics.systemControlBottomOffset
                 - ExternalTabMetrics.systemControlHeight
-                - (ExternalTabMetrics.systemControlHeight + ExternalTabMetrics.systemControlGap),
+                - CGFloat(compactGroupCapacity) * (ExternalTabMetrics.systemControlHeight + ExternalTabMetrics.systemControlGap),
             0
         )
     }
@@ -1813,7 +1824,7 @@ final class ExternalControlZoneView: NSView {
         }
         for (index, control) in controls.enumerated() {
             if let groupControl = control as? WebAppGroupControl {
-                groupControl.setAlwaysOpensMenu(groupControls.count > visibleGroups.count)
+                groupControl.setAlwaysOpensMenu(groupControl.option.isActive && groupControls.count > visibleGroups.count)
                 groupControl.setHasHiddenGroupUnread(
                     hiddenGroupsHaveUnread && groupControl === visibleGroups.last
                 )
@@ -1861,36 +1872,35 @@ final class ExternalControlZoneView: NSView {
 
     private func layoutCompactSystemControls(animated: Bool) {
         groupSectionDividerView.isHidden = true
-        let activeGroupControl = groupControls.first(where: { $0.option.isActive }) ?? groupControls.first
-        let compactHiddenGroupsHaveUnread = groupControls.contains {
-            $0 !== activeGroupControl && $0.option.unreadCount > 0
+        let capacity = compactGroupCapacity
+        var visibleGroups = Array(groupControls.prefix(capacity))
+        if capacity > 0, let active = groupControls.first(where: { $0.option.isActive }),
+           !visibleGroups.contains(where: { $0 === active }) {
+            visibleGroups[capacity - 1] = active
         }
-        if let activeGroupControl {
-            visibleGroupControlIdentifiers = [activeGroupControl.stableIdentifier]
-            activeGroupControl.setAlwaysOpensMenu(true)
-            activeGroupControl.setHasHiddenGroupUnread(compactHiddenGroupsHaveUnread)
-            setDockInfluence(0, for: activeGroupControl)
-            activeGroupControl.isHidden = isRailCollapsed
-            let compactGroupWidth = max(
-                bounds.width - PanelMetrics.interactionBorderOutset,
-                ExternalTabMetrics.systemControlNormalWidth
-            )
-            setFrame(
-                attachedFrame(
-                    preferredWidth: compactGroupWidth,
-                    y: compactControlsTopY,
-                    height: ExternalTabMetrics.systemControlHeight
-                ),
-                for: activeGroupControl,
-                animated: animated
-            )
-        } else {
-            visibleGroupControlIdentifiers.removeAll()
+        let identifiers = Set(visibleGroups.map(\.stableIdentifier))
+        visibleGroupControlIdentifiers = identifiers
+        let hasHiddenGroups = groupControls.count > visibleGroups.count
+        let hiddenUnread = groupControls.contains {
+            !identifiers.contains($0.stableIdentifier) && $0.option.unreadCount > 0
         }
-        for groupControl in groupControls where groupControl !== activeGroupControl {
-            groupControl.setHasHiddenGroupUnread(false)
-            groupControl.isHidden = true
-            groupControl.frame = .zero
+        let pitch = ExternalTabMetrics.systemControlHeight + ExternalTabMetrics.systemControlGap
+        let compactGroupWidth = max(bounds.width - PanelMetrics.interactionBorderOutset,
+                                    ExternalTabMetrics.systemControlNormalWidth)
+        for (index, control) in visibleGroups.enumerated() {
+            control.setAlwaysOpensMenu(control.option.isActive && hasHiddenGroups)
+            control.setHasHiddenGroupUnread(control.option.isActive && hiddenUnread)
+            setDockInfluence(0, for: control)
+            control.isHidden = isRailCollapsed
+            setFrame(attachedFrame(preferredWidth: compactGroupWidth,
+                                   y: compactControlsTopY + CGFloat(index) * pitch,
+                                   height: ExternalTabMetrics.systemControlHeight),
+                     for: control, animated: animated)
+        }
+        for control in groupControls where !identifiers.contains(control.stableIdentifier) {
+            control.setHasHiddenGroupUnread(false)
+            control.isHidden = true
+            control.frame = .zero
         }
 
         let width = min(
@@ -1898,9 +1908,7 @@ final class ExternalControlZoneView: NSView {
             max((bounds.width - ExternalTabMetrics.systemControlGap) / 2, 0)
         )
         let controls: [NSView] = [settingsControl, pinControl]
-        let bottomRowY = compactControlsTopY
-            + ExternalTabMetrics.systemControlHeight
-            + ExternalTabMetrics.systemControlGap
+        let bottomRowY = compactControlsTopY + CGFloat(capacity) * pitch
         for (index, control) in controls.enumerated() {
             setDockInfluence(0, for: control)
             let frame = NSRect(
@@ -5359,7 +5367,7 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     private var isDragging = false
     private var renderingProfile: WebRenderingProfile = .canonicalDefault
     private var runtimeRetentionPreference: SlotRuntimeRetentionPreference = .automatic
-    private var windowSizeEditingEnabled = true
+    private var sharedWindowSizePreset: SimpleViewportPreset?
     private var backgroundMediaPolicy: BackgroundMediaPolicy = .pauseWhenInactive
     private var webAppName = ""
     private var faviconHomeURL: URL?
@@ -5591,8 +5599,8 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
         attentionSurfaceView.setPresentationVisible(visible)
     }
 
-    func setWindowSizeEditingEnabled(_ enabled: Bool) {
-        windowSizeEditingEnabled = enabled
+    func setWindowSizeContext(sharedPreset: SimpleViewportPreset?) {
+        sharedWindowSizePreset = sharedPreset
     }
 
     func setBrowserProfileMenuSnapshot(
@@ -5755,32 +5763,30 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
 
         let windowSize = NSMenuItem(title: L10n.tr("Window Size", "窗口尺寸"), action: nil, keyEquivalent: "")
         let windowSizeMenu = NSMenu(title: L10n.tr("Window Size", "窗口尺寸"))
+        let currentPreset = sharedWindowSizePreset ?? renderingProfile.sizePreset.presentationPreset
         for preset in SimpleViewportPreset.selectableCases where preset != .custom {
             let item = NSMenuItem(title: preset.menuTitle, action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = preset.rawValue
-            item.state = preset == renderingProfile.sizePreset.presentationPreset ? .on : .off
+            item.state = preset == currentPreset ? .on : .off
             windowSizeMenu.addItem(item)
         }
         let customTitle: String
-        if renderingProfile.sizePreset == .custom {
+        if sharedWindowSizePreset == nil && renderingProfile.sizePreset == .custom {
             let size = renderingProfile.customViewportFraction.map { "\(Int(($0.width * 100).rounded()))% × \(Int(($0.height * 100).rounded()))%" } ?? "\(Int(renderingProfile.viewportWidth)) × \(Int(renderingProfile.viewportHeight)) pt"
             customTitle = L10n.tr("Custom  \(size)…", "自定义  \(size)…")
         } else {
             customTitle = L10n.tr("Custom…", "自定义…")
         }
-        let custom = NSMenuItem(title: customTitle, action: #selector(editFromMenu(_:)), keyEquivalent: "")
+        let custom = NSMenuItem(title: customTitle, action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
         custom.target = self
-        custom.state = renderingProfile.sizePreset == .custom ? .on : .off
+        custom.representedObject = SimpleViewportPreset.custom.rawValue
+        custom.state = currentPreset == .custom ? .on : .off
         windowSizeMenu.addItem(custom)
         windowSize.submenu = windowSizeMenu
-        windowSize.isEnabled = windowSizeEditingEnabled
-        windowSize.toolTip = windowSizeEditingEnabled
-            ? nil
-            : L10n.tr(
-                "Window size is fixed globally in Settings → General.",
-                "已在“设置 → 通用”中开启全局固定窗口尺寸。"
-            )
+        windowSize.toolTip = sharedWindowSizePreset == nil
+            ? L10n.tr("Change this Web App's window size.", "调整此网页应用的窗口尺寸。")
+            : L10n.tr("Change the shared window size.", "调整全局统一窗口尺寸。")
         menu.addItem(windowSize)
 
         let zoom = NSMenuItem(title: L10n.tr("Zoom", "页面缩放"), action: nil, keyEquivalent: "")
@@ -5953,8 +5959,7 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
 
     @objc private func setWindowSizeFromMenu(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
-              let preset = SimpleViewportPreset(rawValue: raw),
-              preset != .custom else { return }
+              let preset = SimpleViewportPreset(rawValue: raw) else { return }
         onSetWindowSize?(slotID, preset)
     }
 
@@ -6904,7 +6909,9 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
     }
 
     func setAlwaysOpensMenu(_ always: Bool) {
+        guard alwaysOpensMenu != always else { return }
         alwaysOpensMenu = always
+        updateLabelsAndAppearance()
     }
 
     func setHasHiddenGroupUnread(_ hasHiddenUnread: Bool) {
@@ -7009,6 +7016,9 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
             "Group: \(displayGroupName) · \(countText)\(unreadDesc) · \(borderDesc)\nClick to switch · Right-click for options",
             "分组：\(displayGroupName) · \(countText)\(unreadDesc) · \(borderDesc)\n单击切换分组 · 右键管理选项"
         )
+        if option.isActive {
+            toolTip = (toolTip ?? "") + L10n.tr("\nClick to see all groups", "\n单击查看全部分组")
+        }
         setAccessibilityLabel(L10n.tr("Group \(displayGroupName)", "分组 \(displayGroupName)"))
         updateShortOrExpandedTitle()
         updateAppearance()

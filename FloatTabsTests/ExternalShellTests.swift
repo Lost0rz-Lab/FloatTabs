@@ -1160,11 +1160,11 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertFalse(actionTitles.contains("Rename…"))
     }
 
-    func testFixedWindowModeDisablesPerTabWindowSizeMenu() {
+    func testFixedWindowModeOffersSharedWindowSizeMenu() {
         let (_, zone) = makeZoneHarness()
         let active = makeProfile(order: 0, name: "GPT")
         zone.apply(profiles: [active], activeTabID: active.id)
-        zone.setWindowSizeEditingEnabled(false)
+        zone.setWindowSizeContext(sharedPreset: .wide)
         zone.layoutSubtreeIfNeeded()
 
         let tab = try! XCTUnwrap(zone.tabView(for: active.id))
@@ -1180,7 +1180,17 @@ final class ExternalShellTests: XCTestCase {
             pressure: 1
         )!
         let menu = try! XCTUnwrap(tab.menu(for: event))
-        XCTAssertFalse(try! XCTUnwrap(menu.item(withTitle: "Window Size")).isEnabled)
+        let sizeMenu = try! XCTUnwrap(menu.item(withTitle: "Window Size"))
+        XCTAssertTrue(sizeMenu.isEnabled)
+        let choices = try! XCTUnwrap(sizeMenu.submenu?.items)
+        XCTAssertEqual(choices.count, 4)
+        XCTAssertEqual(choices.first(where: { $0.representedObject as? String == SimpleViewportPreset.wide.rawValue })?.state, .on)
+        XCTAssertNotNil(choices.first(where: { $0.representedObject as? String == SimpleViewportPreset.custom.rawValue })?.action)
+        var received: SimpleViewportPreset?
+        zone.onSetWindowSize = { _, preset in received = preset }
+        let portrait = try! XCTUnwrap(choices.first(where: { $0.representedObject as? String == SimpleViewportPreset.small.rawValue }))
+        XCTAssertTrue(NSApplication.shared.sendAction(try! XCTUnwrap(portrait.action), to: portrait.target, from: portrait))
+        XCTAssertEqual(received, .small)
     }
 
     func testFixedWindowModeNeverWritesManualResizeIntoActiveWebApp() {
@@ -1388,7 +1398,8 @@ final class ExternalShellTests: XCTestCase {
                 || view is AddWebAppControl
                 || view is GlobalSettingsControl
                 || view is PinPanelControl
-                || view is RailOverflowControl)
+                || view is RailOverflowControl
+                || view is WebAppGroupControl)
                 && !view.isHidden
                 && !view.frame.isEmpty
         }
@@ -3802,6 +3813,39 @@ final class ExternalShellTests: XCTestCase {
             pool.existingWebView(for: profile.id),
             "a stale materialization turn must not run after dismissal"
         )
+    }
+
+    func testWindowEdgeSizeMenuRoutesToCorrectPersistenceScope() throws {
+        let suite = "FloatTabsTests.EdgeSizeMenu.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferencesStore(defaults: defaults)
+        preferences.windowSizeMode = .perWebApp
+        let (store, _, controller, profile) = try makePhase6Harness(slotName: "EdgeSize", preferencesStore: preferences)
+        func choose(_ preset: SimpleViewportPreset) throws {
+            let menu = try XCTUnwrap(controller.debugWindowEdgeSizeMenu())
+            let size = try XCTUnwrap(menu.items.first?.submenu)
+            XCTAssertEqual(size.items.count, 4)
+            let item = try XCTUnwrap(size.items.first { $0.representedObject as? String == preset.rawValue })
+            XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        }
+        try choose(.wide)
+        XCTAssertEqual(store.profiles.first { $0.id == profile.id }?.renderingProfile.sizePreset, .wide)
+        preferences.windowSizeMode = .fixed
+        try choose(.large)
+        XCTAssertEqual(preferences.fixedViewportPreset, .large)
+        XCTAssertEqual(store.profiles.first { $0.id == profile.id }?.renderingProfile.sizePreset, .wide)
+    }
+
+    func testWindowEdgeDragViewExposesContextMenu() {
+        let shell = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 688, height: 844))
+        let edge = WebSourceEdgeDragView(targetWindow: shell)
+        let expected = NSMenu(title: "Window")
+        edge.onWindowSizeMenu = { expected }
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+                                       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1,
+                                       clickCount: 1, pressure: 1)!
+        XCTAssertTrue(edge.menu(for: event) === expected)
     }
 
     func testGroupSelectionCannotOverrideGlobalWindowBorder() throws {
