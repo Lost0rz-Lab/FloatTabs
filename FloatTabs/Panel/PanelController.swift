@@ -2687,8 +2687,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func restoreStoredWebAppState(_ state: StoredWebAppState) -> Bool {
+    func restoreStoredWebAppState(_ state: StoredWebAppState, deferWindowSizing: Bool = false) -> Bool {
         guard !sourceHostController.isSessionLocked else { return false }
+        let previousSizeCommit = isCommittingWindowSizePreset
+        if deferWindowSizing { isCommittingWindowSizePreset = true }
+        defer { isCommittingWindowSizePreset = previousSizeCommit }
 
         let existingIDs = Set(tabStore.profiles.map(\.id))
         guard tabStore.replaceStoredState(state, notifyOnSuccess: false) else {

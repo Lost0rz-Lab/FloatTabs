@@ -890,7 +890,7 @@ final class AppCoordinator {
 
     private func applyBackupDocument(_ imported: FloatTabsBackupDocument) throws {
         try profileRepository?.allowBookmarksReplacementAfterBackupRestore()
-        guard panelController.restoreStoredWebAppState(imported.webAppState) else {
+        guard panelController.restoreStoredWebAppState(imported.webAppState, deferWindowSizing: true) else {
             throw FloatTabsBackupError.restoreFailed
         }
 

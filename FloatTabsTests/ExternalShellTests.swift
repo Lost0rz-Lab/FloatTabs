@@ -1258,6 +1258,46 @@ final class ExternalShellTests: XCTestCase {
         controller.hideFloatTabs()
     }
 
+    func testWindowPresetsRetainResidentWebViewAndSavedTemplate() throws {
+        let suite = "FloatTabsTests.WindowPresetRuntime.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferencesStore(defaults: defaults)
+        preferences.windowSizeMode = .perWebApp
+        let saved = ViewportFraction(width: 0.50, height: 0.70)
+        preferences.savedCustomViewportFraction = saved
+        let (store, pool, controller, profile) = try makePhase6Harness(
+            slotName: "WindowPresetRuntime",
+            frameStore: PanelFrameStore(defaults: defaults),
+            preferencesStore: preferences
+        )
+        let webView = try XCTUnwrap(pool.existingWebView(for: profile.id))
+        let identity = try XCTUnwrap(pool.runtimeDiagnosticIdentity(for: profile.id))
+        controller.handleSlotNavigationFinish(slotID: profile.id, runtimeIdentity: identity)
+        let display = NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        controller.debugTargetVisibleFrameOverride = display
+        controller.showFloatTabs()
+        for (title, preset) in [("Portrait", SimpleViewportPreset.small), ("Landscape", .wide),
+                                ("Large", .large), ("Custom", .custom)] {
+            let menu = try XCTUnwrap(controller.debugWindowSizeMenu(for: profile.id))
+            let item = try XCTUnwrap(menu.item(withTitle: title))
+            menu.performActionForItem(at: menu.index(of: item))
+            let rendering = try XCTUnwrap(store.activeProfile?.renderingProfile)
+            XCTAssertEqual(rendering.sizePreset, preset)
+            let viewport = ScreenPositioning.responsiveViewport(for: rendering, visibleFrame: display)
+            let actual = PanelMetrics.viewportSize(forPanelSize: controller.debugPanelFrame.size)
+            XCTAssertEqual(actual.width, viewport.width, accuracy: 1)
+            XCTAssertEqual(actual.height, viewport.height, accuracy: 1)
+            drainMainThreadTurns()
+            XCTAssertTrue(pool.existingWebView(for: profile.id) === webView)
+            XCTAssertEqual(pool.runtimeDiagnosticIdentity(for: profile.id), identity)
+            XCTAssertEqual(preferences.savedCustomViewportFraction, saved)
+            let refreshed = try XCTUnwrap(controller.debugWindowSizeMenu(for: profile.id))
+            XCTAssertEqual(refreshed.item(withTitle: title)?.state, .on)
+        }
+        controller.hideFloatTabs()
+    }
+
     func testFixedWindowModeDisablesPerTabWindowSizeMenu() {
         let (_, zone) = makeZoneHarness()
         let active = makeProfile(order: 0, name: "GPT")
