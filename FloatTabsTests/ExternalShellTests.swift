@@ -1217,11 +1217,32 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertTrue(store.select(id: first.id))
         controller.debugTargetVisibleFrameOverride = NSRect(x: 0, y: 0, width: 1920, height: 1080)
         controller.showFloatTabs()
+        defer { controller.hideFloatTabs() }
         let frame = controller.debugPanelFrame
         let beforeSave = try XCTUnwrap(store.activeProfile?.renderingProfile)
         let fraction = try XCTUnwrap(controller.currentWindowPresetFraction())
-        XCTAssertTrue(WindowPresetSaveDialog.commit(name: "Coding", originalPresets: preferences.windowSizePresets,
-                                                     store: preferences, fraction: fraction))
+        let host = try XCTUnwrap(controller.debugWindowPresetSheetHost)
+        let menu = try XCTUnwrap(controller.debugWindowSizeMenu(for: first.id))
+        let save = try XCTUnwrap(menu.item(withTitle: "Save Current Size…"))
+        XCTAssertTrue(save.isEnabled)
+        let saved = expectation(forNotification: .floatTabsWindowPresetsDidChange, object: preferences)
+        menu.performActionForItem(at: menu.index(of: save))
+        let sheet = try XCTUnwrap(host.attachedSheet, "The actual Tab action must present a sheet")
+        defer {
+            if let remaining = host.attachedSheet {
+                host.endSheet(remaining, returnCode: .alertSecondButtonReturn)
+            }
+        }
+        func findCombo(in view: NSView) -> NSComboBox? {
+            if let combo = view as? NSComboBox { return combo }
+            return view.subviews.compactMap { findCombo(in: $0) }.first
+        }
+        let combo = try XCTUnwrap(findCombo(in: try XCTUnwrap(sheet.contentView)))
+        combo.stringValue = "Coding"
+        combo.currentEditor()?.string = "Coding"
+        host.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        wait(for: [saved], timeout: 5)
+        XCTAssertNil(host.attachedSheet)
         XCTAssertEqual(store.activeProfile?.renderingProfile, beforeSave, "Saving must not change the current app's preset")
         XCTAssertEqual(AppPreferencesStore(defaults: defaults).windowSizePresets.last?.fraction, fraction)
         let otherMenu = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
