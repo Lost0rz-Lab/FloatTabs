@@ -38,6 +38,40 @@ struct BrowserProfileMenuOption: Equatable {
     }
 }
 
+/// One menu projection for all window-size entry points.
+@MainActor
+enum WindowSizeContextMenu {
+    static func make(currentPreset: SimpleViewportPreset?, customTitle: String? = nil,
+                     target: AnyObject, action: Selector, shared: Bool) -> NSMenuItem {
+        let title = L10n.tr("Window Size", "窗口尺寸")
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: title)
+        submenu.autoenablesItems = false
+        for preset in SimpleViewportPreset.selectableCases {
+            let option = NSMenuItem(title: preset == .custom
+                ? (customTitle ?? L10n.tr("Custom…", "自定义…"))
+                : preset.menuTitle, action: action, keyEquivalent: "")
+            option.target = target
+            option.representedObject = preset.rawValue
+            option.state = preset == currentPreset ? .on : .off
+            option.isEnabled = currentPreset != nil
+            submenu.addItem(option)
+        }
+        if currentPreset == nil {
+            submenu.addItem(.separator())
+            let hint = NSMenuItem(title: L10n.tr("Select a Web App first", "请先选择网页应用"),
+                                  action: nil, keyEquivalent: "")
+            hint.isEnabled = false
+            submenu.addItem(hint)
+        }
+        item.submenu = submenu
+        item.toolTip = shared
+            ? L10n.tr("Change the shared window size.", "调整全局统一窗口尺寸。")
+            : L10n.tr("Change this Web App's window size.", "调整此网页应用的窗口尺寸。")
+        return item
+    }
+}
+
 struct ExternalTabMetrics {
     static let tabHeight: CGFloat = 32
     static let tabRadius: CGFloat = 8
@@ -2027,6 +2061,17 @@ final class ExternalControlZoneView: NSView {
 /// corner cleanly without accidentally folding the rail.
 @MainActor
 final class RailFoldControl: NSView {
+    var onWindowSizeMenu: (() -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onWindowSizeMenu?()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = menu(for: event) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
     private static let dragActivationThreshold: CGFloat = 4
 
     var onActivate: (() -> Void)?
@@ -5761,33 +5806,16 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
         websiteMode.submenu = websiteModeMenu
         menu.addItem(websiteMode)
 
-        let windowSize = NSMenuItem(title: L10n.tr("Window Size", "窗口尺寸"), action: nil, keyEquivalent: "")
-        let windowSizeMenu = NSMenu(title: L10n.tr("Window Size", "窗口尺寸"))
         let currentPreset = sharedWindowSizePreset ?? renderingProfile.sizePreset.presentationPreset
-        for preset in SimpleViewportPreset.selectableCases where preset != .custom {
-            let item = NSMenuItem(title: preset.menuTitle, action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = preset.rawValue
-            item.state = preset == currentPreset ? .on : .off
-            windowSizeMenu.addItem(item)
-        }
-        let customTitle: String
+        let customTitle: String?
         if sharedWindowSizePreset == nil && renderingProfile.sizePreset == .custom {
             let size = renderingProfile.customViewportFraction.map { "\(Int(($0.width * 100).rounded()))% × \(Int(($0.height * 100).rounded()))%" } ?? "\(Int(renderingProfile.viewportWidth)) × \(Int(renderingProfile.viewportHeight)) pt"
             customTitle = L10n.tr("Custom  \(size)…", "自定义  \(size)…")
         } else {
-            customTitle = L10n.tr("Custom…", "自定义…")
+            customTitle = nil
         }
-        let custom = NSMenuItem(title: customTitle, action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
-        custom.target = self
-        custom.representedObject = SimpleViewportPreset.custom.rawValue
-        custom.state = currentPreset == .custom ? .on : .off
-        windowSizeMenu.addItem(custom)
-        windowSize.submenu = windowSizeMenu
-        windowSize.toolTip = sharedWindowSizePreset == nil
-            ? L10n.tr("Change this Web App's window size.", "调整此网页应用的窗口尺寸。")
-            : L10n.tr("Change the shared window size.", "调整全局统一窗口尺寸。")
-        menu.addItem(windowSize)
+        menu.addItem(WindowSizeContextMenu.make(currentPreset: currentPreset, customTitle: customTitle,
+                    target: self, action: #selector(setWindowSizeFromMenu(_:)), shared: sharedWindowSizePreset != nil))
 
         let zoom = NSMenuItem(title: L10n.tr("Zoom", "页面缩放"), action: nil, keyEquivalent: "")
         let zoomMenu = NSMenu(title: L10n.tr("Zoom", "页面缩放"))

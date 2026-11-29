@@ -35,6 +35,57 @@ final class ProfileRepositoryTests: XCTestCase {
         }
     }
 
+    func testPreResponsiveSizingDiskStateRetainsGroupsAndTabMembership() throws {
+        try withRepository { repository, fileURL in
+            // v0.5.15 schema v2: no customViewportFraction field.
+            let groupA = UUID()
+            let groupB = UUID()
+            let tabA = UUID()
+            let tabB = UUID()
+            let date = "2026-11-25T00:00:00Z"
+            let json = """
+            {
+              "version": 2,
+              "browserProfiles": [],
+              "defaultGroupPresentation": {"name":"Work","borderTheme":"blue"},
+              "groups": [
+                {"id":"\(groupA.uuidString)","name":"Research","order":0,"borderTheme":"green","createdAt":"\(date)"},
+                {"id":"\(groupB.uuidString)","name":"Media","order":1,"borderTheme":"custom","customBorderColorHex":"#4F46E5","createdAt":"\(date)"}
+              ],
+              "activeGroupID": "\(groupB.uuidString)",
+              "lastActiveTabID": "\(tabB.uuidString)",
+              "profiles": [
+                {"id":"\(tabA.uuidString)","groupID":"\(groupA.uuidString)","order":0,"name":"Research tab","homeURL":"https://example.com/a","createdAt":"\(date)","lastUsedAt":"\(date)",
+                 "renderingProfile":{"websiteMode":"desktop","sizePreset":"medium","viewportWidth":600,"viewportHeight":820,"zoom":1}},
+                {"id":"\(tabB.uuidString)","groupID":"\(groupB.uuidString)","order":1,"name":"Media tab","homeURL":"https://example.com/b","createdAt":"\(date)","lastUsedAt":"\(date)",
+                 "renderingProfile":{"websiteMode":"desktop","sizePreset":"custom","viewportWidth":700,"viewportHeight":500,"zoom":1}}
+              ]
+            }
+            """
+            try Data(json.utf8).write(to: fileURL, options: .atomic)
+            let store = TabStore(repository: repository)
+            XCTAssertFalse(repository.startupRecoveryRequired)
+            XCTAssertEqual(store.defaultGroupPresentation.name, "Work")
+            XCTAssertEqual(store.defaultGroupPresentation.borderTheme, .blue)
+            XCTAssertEqual(store.orderedGroups.map(\.id), [groupA, groupB])
+            XCTAssertEqual(store.orderedGroups.map(\.name), ["Research", "Media"])
+            XCTAssertEqual(store.orderedGroups.map(\.order), [0, 1])
+            XCTAssertEqual(store.orderedGroups[0].borderTheme, .green)
+            XCTAssertEqual(store.orderedGroups[1].borderTheme, .custom)
+            XCTAssertEqual(store.orderedGroups[1].customBorderColorHex, WebAppGroupColorHex.normalizedHex("#4F46E5"))
+            XCTAssertEqual(store.activeGroupID, groupB)
+            XCTAssertEqual(store.activeGroupProfiles.map(\.id), [tabB])
+            XCTAssertEqual(store.activeProfile?.renderingProfile.viewportSize, CGSize(width: 700, height: 500))
+            XCTAssertNil(store.activeProfile?.renderingProfile.customViewportFraction)
+            XCTAssertTrue(store.selectGroup(id: groupA))
+            XCTAssertEqual(store.activeGroupProfiles.map(\.id), [tabA])
+            let reopened = TabStore(repository: ProfileRepository(fileURL: fileURL))
+            XCTAssertEqual(reopened.orderedGroups, store.orderedGroups)
+            XCTAssertEqual(reopened.activeGroupID, groupA)
+            XCTAssertEqual(reopened.profiles.map(\.groupID), store.profiles.map(\.groupID))
+        }
+    }
+
     func testLegacyStage3StoredProfileMigratesThroughRepository() throws {
         try withRepository { repository, fileURL in
             let id = UUID()

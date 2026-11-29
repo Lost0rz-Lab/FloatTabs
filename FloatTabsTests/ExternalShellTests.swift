@@ -3861,8 +3861,37 @@ final class ExternalShellTests: XCTestCase {
                                        clickCount: 1, pressure: 1)!
         XCTAssertTrue(edge.menu(for: event) === expected)
         XCTAssertFalse(content.hitTest(NSPoint(x: content.bounds.midX, y: content.bounds.midY)) is WebSourceEdgeDragView)
+        let cornerPoints = [
+            NSPoint(x: 6, y: 6), NSPoint(x: 6, y: content.bounds.maxY - 6),
+            NSPoint(x: content.bounds.maxX - 6, y: 6),
+            NSPoint(x: content.bounds.maxX - 6, y: content.bounds.maxY - 6)
+        ]
+        for corner in cornerPoints {
+            let hit = try! XCTUnwrap(content.hitTest(corner))
+            XCTAssertTrue(hit.menu(for: event) === expected, "Corner \(corner) must expose the size menu")
+        }
         XCTAssertTrue(content.hitTest(NSPoint(x: 6, y: 6)) === host.railFoldControl)
     }
+
+    func testWindowSizeEditorRejectsInvalidValues() {
+        XCTAssertNil(WindowSizeEditorAccessory.parse(width: "4", height: "80"))
+        XCTAssertNil(WindowSizeEditorAccessory.parse(width: "80", height: "101"))
+        XCTAssertNil(WindowSizeEditorAccessory.parse(width: "nan", height: "80"))
+        XCTAssertNil(WindowSizeEditorAccessory.parse(width: "", height: "80"))
+        XCTAssertEqual(WindowSizeEditorAccessory.parse(width: " 25.5 ", height: "85"),
+                       ViewportFraction(width: 0.255, height: 0.85))
+    }
+
+    func testEmptyGroupWindowSizeMenuRemainsDiscoverable() {
+        let item = WindowSizeContextMenu.make(currentPreset: nil, target: self,
+                                               action: #selector(noopWindowSizeAction(_:)), shared: false)
+        let submenu = try! XCTUnwrap(item.submenu)
+        XCTAssertEqual(submenu.items.filter { $0.representedObject != nil }.count, 4)
+        XCTAssertTrue(submenu.items.filter { $0.representedObject != nil }.allSatisfy { !$0.isEnabled })
+        XCTAssertTrue(submenu.items.contains { $0.title == "Select a Web App first" })
+    }
+
+    @objc private func noopWindowSizeAction(_ sender: NSMenuItem) {}
 
     func testGroupSelectionCannotOverrideGlobalWindowBorder() throws {
         let suite = "FloatTabsTests.BorderIsolation.\(UUID().uuidString)"

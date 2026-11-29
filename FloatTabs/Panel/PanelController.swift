@@ -1475,6 +1475,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         sourceHostController.onWindowSizeMenu = { [weak self] in
             self?.makeWindowEdgeSizeMenu()
         }
+        rootView.bottomLeftResizeHandleView.onWindowSizeMenu = { [weak self] in
+            self?.makeWindowEdgeSizeMenu()
+        }
+        rootView.companionRailFoldControlView.onWindowSizeMenu = { [weak self] in
+            self?.makeWindowEdgeSizeMenu()
+        }
         rootView.fullscreenExitPlaceholderView.onExitFullscreen = { [weak self] in
             self?.sourceHostController.requestFullscreenExit()
         }
@@ -3734,26 +3740,22 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
     }
 
+    private var canEditWindowSizeFromMenu: Bool {
+        switch sourceHostController.sessionState {
+        case .idle: return true
+        case .fullscreen: return panel.isVisible && panel.isFullscreenCompanionPresentationReady
+        case .entering, .exiting, .restoring: return false
+        }
+    }
+
     private func makeWindowEdgeSizeMenu() -> NSMenu? {
-        guard !sourceHostController.isSessionLocked else { return nil }
+        guard canEditWindowSizeFromMenu else { return nil }
         let fixed = preferencesStore.windowSizeMode == .fixed
         let current = fixed ? preferencesStore.fixedViewportPreset : tabStore.activeProfile?.renderingProfile.sizePreset.presentationPreset
         let menu = NSMenu(title: L10n.tr("Window", "窗口"))
-        if let current {
-            let item = NSMenuItem(title: L10n.tr("Window Size", "窗口尺寸"), action: nil, keyEquivalent: "")
-            let submenu = NSMenu(title: item.title)
-            for preset in SimpleViewportPreset.selectableCases {
-                let option = NSMenuItem(title: preset == .custom ? L10n.tr("Custom…", "自定义…") : preset.menuTitle,
-                                        action: #selector(setWindowEdgeSizeFromMenu(_:)), keyEquivalent: "")
-                option.target = self
-                option.representedObject = preset.rawValue
-                option.state = preset == current ? .on : .off
-                submenu.addItem(option)
-            }
-            item.submenu = submenu
-            menu.addItem(item)
-        }
-        if preferencesStore.isTabRailCollapsed {
+        menu.addItem(WindowSizeContextMenu.make(currentPreset: current, target: self,
+                     action: #selector(setWindowEdgeSizeFromMenu(_:)), shared: fixed))
+        if preferencesStore.isTabRailCollapsed && !sourceHostController.isSessionLocked {
             let show = NSMenuItem(title: L10n.tr("Show Tab Rail", "显示标签栏与分组"),
                                   action: #selector(showTabRailFromMenu(_:)), keyEquivalent: "")
             show.target = self
@@ -3763,7 +3765,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     @objc private func setWindowEdgeSizeFromMenu(_ sender: NSMenuItem) {
-        guard !sourceHostController.isSessionLocked,
+        guard canEditWindowSizeFromMenu,
               let raw = sender.representedObject as? String,
               let preset = SimpleViewportPreset(rawValue: raw) else { return }
         applyWindowSizePreset(preset, to: tabStore.activeTabID)
@@ -3774,11 +3776,13 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func applyWindowSizePreset(_ preset: SimpleViewportPreset, to slotID: UUID?) {
+        guard canEditWindowSizeFromMenu else { return }
         if preset == .custom {
             presentCustomWindowSizeEditor(slotID: slotID)
             return
         }
         guard let size = preset.size else { return }
+        if sourceHostController.isSessionLocked { shouldClampAfterFullscreen = true }
         if preferencesStore.windowSizeMode == .fixed {
             preferencesStore.fixedViewportSize = size
             return
@@ -3805,34 +3809,21 @@ final class PanelController: NSObject, NSWindowDelegate {
         let alert = NSAlert()
         alert.messageText = L10n.tr("Custom Window Size", "自定义窗口尺寸")
         alert.informativeText = L10n.tr("Enter width and height as percentages of the usable display (5–100%).", "请输入屏幕可用区域的宽度和高度百分比（5–100%）。")
-        let width = NSTextField(string: String(format: "%.2f", Double(initial.width * 100)))
-        let height = NSTextField(string: String(format: "%.2f", Double(initial.height * 100)))
-        width.setAccessibilityLabel(L10n.tr("Width percent", "宽度百分比"))
-        height.setAccessibilityLabel(L10n.tr("Height percent", "高度百分比"))
-        let row = NSStackView(views: [NSTextField(labelWithString: L10n.tr("Width %", "宽度 %")), width,
-                                      NSTextField(labelWithString: L10n.tr("Height %", "高度 %")), height])
-        row.orientation = .horizontal
-        row.spacing = 8
-        width.widthAnchor.constraint(equalToConstant: 70).isActive = true
-        height.widthAnchor.constraint(equalToConstant: 70).isActive = true
-        row.frame = NSRect(x: 0, y: 0, width: 290, height: 26)
-        alert.accessoryView = row
-        alert.addButton(withTitle: L10n.tr("Apply", "应用"))
+        let helper = WindowSizeEditorAccessory(initial: initial)
+        alert.accessoryView = helper.view
+        let apply = alert.addButton(withTitle: L10n.tr("Apply", "应用"))
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
+        helper.configure(alert: alert, host: modalHost, apply: apply)
         beginRailModalInteraction()
         alert.beginSheetModal(for: modalHost) { [weak self] response in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.endRailModalInteraction()
                 guard response == .alertFirstButtonReturn,
-                      self.preferencesStore.windowSizeMode == mode else { return }
-                modalHost.endEditing(for: nil)
-                guard let w = Double(width.stringValue), let h = Double(height.stringValue),
-                      w.isFinite, h.isFinite, (5...100).contains(w), (5...100).contains(h) else {
-                    NSSound.beep()
-                    return
-                }
-                let fraction = ViewportFraction(width: w / 100, height: h / 100)
+                      self.preferencesStore.windowSizeMode == mode,
+                      self.canEditWindowSizeFromMenu,
+                      let fraction = helper.result else { return }
+                if self.sourceHostController.isSessionLocked { self.shouldClampAfterFullscreen = true }
                 if mode == .fixed {
                     self.preferencesStore.fixedViewportFraction = fraction
                     return
@@ -8389,6 +8380,80 @@ final class PanelController: NSObject, NSWindowDelegate {
         if modalHost.attachedSheet == nil {
             endRailModalInteraction()
         }
+    }
+}
+
+@MainActor
+final class WindowSizeEditorAccessory: NSObject, NSTextFieldDelegate {
+    let view: NSStackView
+    let width: NSTextField
+    let height: NSTextField
+    private let errorLabel = NSTextField(labelWithString: "")
+    private weak var alert: NSAlert?
+    private weak var host: NSWindow?
+    private weak var applyButton: NSButton?
+    private(set) var result: ViewportFraction?
+
+    init(initial: ViewportFraction) {
+        width = NSTextField(string: String(format: "%.2f", Double(initial.width * 100)))
+        height = NSTextField(string: String(format: "%.2f", Double(initial.height * 100)))
+        let row = NSStackView(views: [NSTextField(labelWithString: L10n.tr("Width %", "宽度 %")), width,
+                                      NSTextField(labelWithString: L10n.tr("Height %", "高度 %")), height])
+        row.orientation = .horizontal
+        row.spacing = 8
+        view = NSStackView(views: [row, errorLabel])
+        view.orientation = .vertical
+        view.alignment = .leading
+        view.spacing = 6
+        view.frame = NSRect(x: 0, y: 0, width: 330, height: 50)
+        super.init()
+        width.setAccessibilityLabel(L10n.tr("Width percent", "宽度百分比"))
+        height.setAccessibilityLabel(L10n.tr("Height percent", "高度百分比"))
+        width.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        height.widthAnchor.constraint(equalToConstant: 70).isActive = true
+        width.delegate = self
+        height.delegate = self
+        errorLabel.textColor = .systemRed
+        errorLabel.font = .systemFont(ofSize: 11)
+    }
+
+    static func parse(width: String, height: String) -> ViewportFraction? {
+        guard let w = Double(width.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let h = Double(height.trimmingCharacters(in: .whitespacesAndNewlines)),
+              w.isFinite, h.isFinite, (5...100).contains(w), (5...100).contains(h) else { return nil }
+        return ViewportFraction(width: w / 100, height: h / 100)
+    }
+
+    func configure(alert: NSAlert, host: NSWindow, apply: NSButton) {
+        self.alert = alert
+        self.host = host
+        self.applyButton = apply
+        apply.target = self
+        apply.action = #selector(confirm(_:))
+        refreshValidation()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        refreshValidation()
+    }
+
+    private func refreshValidation() {
+        let valid = Self.parse(width: width.currentEditor()?.string ?? width.stringValue,
+                               height: height.currentEditor()?.string ?? height.stringValue) != nil
+        applyButton?.isEnabled = valid
+        errorLabel.stringValue = valid ? "" : L10n.tr("Enter a number from 5 to 100 in both fields.", "两项均须输入 5 至 100 之间的数字。")
+    }
+
+    @objc private func confirm(_ sender: NSButton) {
+        guard let alert, let host else { return }
+        alert.window.endEditing(for: nil)
+        guard let fraction = Self.parse(width: width.stringValue, height: height.stringValue) else {
+            refreshValidation()
+            NSSound.beep()
+            return
+        }
+        result = fraction
+        host.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
     }
 }
 

@@ -735,6 +735,17 @@ enum PanelResizeCorner: CaseIterable, Equatable {
 /// This deliberately avoids relying on transparent outside-window pixels for a
 /// precision interaction.
 final class PanelResizeHandleView: NSView {
+    var onWindowSizeMenu: (() -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onWindowSizeMenu?()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = menu(for: event) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
     let corner: PanelResizeCorner
     var onViewportSizeChange: ((NSSize) -> Void)?
     var onResizeEnded: (() -> Void)?

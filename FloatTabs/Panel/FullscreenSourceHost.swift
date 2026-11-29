@@ -74,6 +74,10 @@ private final class FullscreenSourceRootView: NSView {
         let edgeDragView = WebSourceEdgeDragView(targetWindow: shellWindow)
         edgeDragView.onMoveEnded = onMoveEnded
         edgeDragView.onWindowSizeMenu = onWindowSizeMenu
+        topLeftResizeHandle.onWindowSizeMenu = onWindowSizeMenu
+        topRightResizeHandle.onWindowSizeMenu = onWindowSizeMenu
+        resizeHandle.onWindowSizeMenu = onWindowSizeMenu
+        railFoldControl.onWindowSizeMenu = onWindowSizeMenu
         topLeftResizeHandle.resizeTargetWindow = shellWindow
         topRightResizeHandle.resizeTargetWindow = shellWindow
         resizeHandle.resizeTargetWindow = shellWindow
