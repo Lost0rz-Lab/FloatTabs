@@ -4,6 +4,116 @@ import XCTest
 
 @MainActor
 final class SettingsInformationArchitectureTests: XCTestCase {
+    func testWindowPresetPickerUsesSharedListAndKeepsFixedSnapshot() throws {
+        let suite = "FloatTabsTests.SettingsPresets.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppPreferencesStore(defaults: defaults)
+        let settings = GlobalSettingsController(preferencesStore: store)
+        let page = settings.makeSettingsPage(for: .general)
+        page.loadViewIfNeeded()
+        let picker = try XCTUnwrap(descendantViews(of: page.view).compactMap { $0 as? NSPopUpButton }.first {
+            $0.itemArray.contains(where: { $0.representedObject as? String == WindowSizePreset.factory[0].id })
+        })
+        XCTAssertEqual(picker.itemTitles, WindowSizePreset.factory.map(\.displayName))
+        let fraction = ViewportFraction(width: 0.65, height: 0.8)
+        XCTAssertTrue(store.saveWindowPreset(name: "Coding", fraction: fraction))
+        let coding = try XCTUnwrap(store.windowSizePresets.last)
+        XCTAssertTrue(picker.itemTitles.contains("Coding"))
+        store.windowSizeMode = .fixed
+        let item = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == coding.id }))
+        picker.select(item)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        XCTAssertNil(store.fixedWindowPresetID, "Selecting a management target must not apply a size")
+        XCTAssertNil(store.fixedViewportFraction)
+        let apply = try XCTUnwrap(descendantViews(of: page.view).compactMap { $0 as? NSButton }.first {
+            $0.title == "Apply"
+        })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(apply.action), to: apply.target, from: apply))
+        XCTAssertEqual(store.fixedWindowPresetID, coding.id)
+        XCTAssertEqual(store.fixedViewportFraction, fraction)
+        let portrait = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == WindowSizePreset.factory[0].id }))
+        picker.select(portrait)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        XCTAssertTrue(store.renameWindowPreset(id: WindowSizePreset.factory[0].id, name: "Reading"))
+        XCTAssertEqual(picker.selectedItem?.representedObject as? String, WindowSizePreset.factory[0].id)
+        XCTAssertTrue(store.deleteWindowPreset(id: WindowSizePreset.factory[0].id))
+        XCTAssertEqual(store.fixedWindowPresetID, coding.id)
+        XCTAssertEqual(store.fixedViewportFraction, fraction)
+        XCTAssertTrue(store.deleteWindowPreset(id: coding.id))
+        XCTAssertEqual(store.fixedViewportFraction, fraction)
+        XCTAssertFalse(picker.itemTitles.contains("Coding"))
+    }
+
+    func testSaveWindowPresetSheetCreatesReplacesAndCancels() throws {
+        let suite = "FloatTabsTests.PresetSheet.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppPreferencesStore(defaults: defaults)
+        let first = ViewportFraction(width: 0.51, height: 0.72)
+        let second = ViewportFraction(width: 0.65, height: 0.81)
+        let host = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 480, height: 320),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.orderFrontRegardless()
+        defer {
+            if let sheet = host.attachedSheet { host.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            host.orderOut(nil)
+            host.close()
+        }
+
+        func submit(_ name: String, fraction: ViewportFraction, response: NSApplication.ModalResponse) throws {
+            let finished = expectation(description: "Preset sheet completion")
+            WindowPresetSaveDialog.present(attachedTo: host, store: store, fraction: fraction) {
+                finished.fulfill()
+            }
+            let sheet = try XCTUnwrap(host.attachedSheet)
+            let content = try XCTUnwrap(sheet.contentView)
+            let combo = try XCTUnwrap(descendantViews(of: content).compactMap { $0 as? NSComboBox }.first)
+            if let index = combo.objectValues.firstIndex(where: { ($0 as? String) == name }) {
+                combo.selectItem(at: index)
+            }
+            combo.stringValue = name
+            combo.currentEditor()?.string = name
+            host.endSheet(sheet, returnCode: response)
+            wait(for: [finished], timeout: 5)
+            XCTAssertNil(host.attachedSheet)
+        }
+
+        try submit("Coding", fraction: first, response: .alertFirstButtonReturn)
+        let saved = try XCTUnwrap(store.windowSizePresets.last)
+        XCTAssertEqual(saved.name, "Coding")
+        XCTAssertEqual(saved.fraction, first)
+        try submit("Coding", fraction: second, response: .alertFirstButtonReturn)
+        XCTAssertEqual(store.windowSizePresets.last?.id, saved.id)
+        XCTAssertEqual(store.windowSizePresets.last?.fraction, second)
+        XCTAssertEqual(store.windowSizePresets.count, 4)
+        try submit("Discard", fraction: first, response: .alertSecondButtonReturn)
+        XCTAssertEqual(store.windowSizePresets.count, 4)
+        XCTAssertEqual(store.windowSizePresets.last?.fraction, second)
+    }
+
+    func testWebAppEditorUsesNamedDefinitionWithoutRoundingAndPreservesUnmatchedSize() throws {
+        let preset = WindowSizePreset(id: "named-coding", name: "Coding", standard: nil,
+                                     fraction: .init(width: 0.613, height: 0.827))
+        let rendering = WebRenderingProfile.canonicalDefault
+        let form = RenderingForm(initial: rendering, windowPresets: [preset])
+        let picker = try XCTUnwrap(descendantViews(of: form.view).compactMap { $0 as? NSPopUpButton }.first {
+            $0.itemArray.contains(where: { $0.representedObject as? String == preset.id })
+        })
+        XCTAssertEqual(form.value(), rendering.normalized())
+        let item = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == preset.id }))
+        picker.select(item)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        let applied = try XCTUnwrap(form.value())
+        XCTAssertEqual(applied.customViewportFraction, preset.fraction)
+        XCTAssertEqual(applied.windowPresetID, preset.id)
+        let changed = WindowSizePreset(id: preset.id, name: preset.name, standard: nil,
+                                      fraction: .init(width: 0.8, height: 0.8))
+        let reopened = RenderingForm(initial: applied, windowPresets: [changed])
+        XCTAssertEqual(reopened.value(), applied)
+    }
+
     func testSettingsUsesFiveConsolidatedTopLevelPages() {
         XCTAssertEqual(
             GlobalSettingsPage.allCases.map(\.title),

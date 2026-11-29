@@ -104,6 +104,7 @@ extension Notification.Name {
     static let floatTabsWindowSizeModeDidChange = Notification.Name(
         "FloatTabs.windowSizeModeDidChange"
     )
+    static let floatTabsWindowPresetsDidChange = Notification.Name("FloatTabs.windowPresetsDidChange")
     static let floatTabsFixedWindowSizeDidChange = Notification.Name(
         "FloatTabs.fixedWindowSizeDidChange"
     )
@@ -136,6 +137,9 @@ final class AppPreferencesStore {
     static let fixedViewportHeightKey = "FloatTabs.fixedViewportHeight"
     static let fixedViewportFractionKey = "FloatTabs.fixedViewportFraction"
     static let fixedViewportPresetKey = "FloatTabs.fixedViewportPreset"
+    static let windowSizePresetsKey = "FloatTabs.windowSizePresets.v1"
+    static let unreadableWindowPresetsRecoveryKey = "FloatTabs.windowSizePresets.recovery"
+    static let fixedWindowPresetIDKey = "FloatTabs.fixedWindowPresetID"
     static let savedCustomViewportFractionKey = "FloatTabs.savedCustomViewportFraction"
     static let menuBarDisplayModeKey = "FloatTabs.menuBarDisplayMode"
     static let attentionSoundEnabledKey = "FloatTabs.attentionSoundEnabled"
@@ -172,6 +176,14 @@ final class AppPreferencesStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // Upgrade the actual legacy slot once. Leave a fresh installation
+        // lazy and never treat an existing empty library as uninitialized.
+        if defaults.object(forKey: Self.windowSizePresetsKey) == nil,
+           let data = defaults.data(forKey: Self.savedCustomViewportFractionKey),
+           let legacy = try? JSONDecoder().decode(ViewportFraction.self, from: data),
+           let migrated = try? JSONEncoder().encode(WindowSizePreset.migrated(legacy: legacy)) {
+            defaults.set(migrated, forKey: Self.windowSizePresetsKey)
+        }
     }
 
     var appearanceMode: AppAppearanceMode {
@@ -283,7 +295,100 @@ final class AppPreferencesStore {
         set { followPreferredSize = newValue == .perWebApp }
     }
 
-    /// Explicitly saved reusable preset. Independent of each app and Fixed mode.
+    /// Nil means unreadable persisted data. Empty is a valid user-owned library.
+    private var decodedWindowPresets: [WindowSizePreset]? {
+        guard defaults.object(forKey: Self.windowSizePresetsKey) != nil else {
+            return WindowSizePreset.migrated(legacy: savedCustomViewportFraction)
+        }
+        guard let data = defaults.data(forKey: Self.windowSizePresetsKey),
+              let presets = try? JSONDecoder().decode([WindowSizePreset].self, from: data),
+              WindowSizePreset.valid(presets) else { return nil }
+        return presets
+    }
+
+    var windowSizePresets: [WindowSizePreset] { decodedWindowPresets ?? [] }
+    var canEditWindowPresets: Bool { decodedWindowPresets != nil }
+
+    @discardableResult
+    private func storeWindowPresets(_ presets: [WindowSizePreset]) -> Bool {
+        guard WindowSizePreset.valid(presets),
+              let data = try? JSONEncoder().encode(presets) else { return false }
+        defaults.set(data, forKey: Self.windowSizePresetsKey)
+        NotificationCenter.default.post(name: .floatTabsWindowPresetsDidChange, object: self)
+        return true
+    }
+
+    @discardableResult
+    func saveWindowPreset(name: String, fraction: ViewportFraction, replacingID: String? = nil) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var presets = decodedWindowPresets else { return false }
+        let key = WindowSizePreset.nameKey(trimmed)
+        if let replacingID {
+            guard let index = presets.firstIndex(where: { $0.id == replacingID }),
+                  !presets.contains(where: { $0.id != replacingID && WindowSizePreset.nameKey($0.displayName) == key }) else { return false }
+            if trimmed != presets[index].displayName { presets[index].name = trimmed }
+            presets[index].standard = nil
+            presets[index].fraction = fraction
+        } else {
+            guard !presets.contains(where: { WindowSizePreset.nameKey($0.displayName) == key }) else { return false }
+            let id = WindowSizePreset.factoryID(forName: trimmed) ?? UUID().uuidString
+            guard !presets.contains(where: { $0.id == id }) else { return false }
+            presets.append(.init(id: id, name: trimmed, standard: nil, fraction: fraction))
+        }
+        return storeWindowPresets(presets)
+    }
+
+    @discardableResult
+    func renameWindowPreset(id: String, name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var presets = decodedWindowPresets,
+              let index = presets.firstIndex(where: { $0.id == id }),
+              !presets.contains(where: { $0.id != id && WindowSizePreset.nameKey($0.displayName) == WindowSizePreset.nameKey(trimmed) }) else { return false }
+        presets[index].name = trimmed
+        return storeWindowPresets(presets)
+    }
+
+    @discardableResult
+    func deleteWindowPreset(id: String) -> Bool {
+        guard var presets = decodedWindowPresets,
+              let index = presets.firstIndex(where: { $0.id == id }) else { return false }
+        presets.remove(at: index)
+        return storeWindowPresets(presets)
+    }
+
+    @discardableResult
+    func resetFactoryWindowPresets() -> Bool {
+        guard let presets = decodedWindowPresets else { return false }
+        let factory = WindowSizePreset.factory
+        let custom = presets.filter { item in !factory.contains(where: { $0.id == item.id }) }
+        return storeWindowPresets(factory + custom)
+    }
+
+    /// Only called after explicit user confirmation. Preserve the unreadable
+    /// payload separately; neither applied window snapshots nor other preferences change.
+    @discardableResult
+    func recoverUnreadableWindowPresets() -> Bool {
+        guard !canEditWindowPresets,
+              let raw = defaults.object(forKey: Self.windowSizePresetsKey) else { return false }
+        var archive = defaults.array(forKey: Self.unreadableWindowPresetsRecoveryKey) ?? []
+        archive.append(raw)
+        defaults.set(archive, forKey: Self.unreadableWindowPresetsRecoveryKey)
+        return storeWindowPresets(WindowSizePreset.factory)
+    }
+
+    var fixedWindowPresetID: String? { defaults.string(forKey: Self.fixedWindowPresetIDKey) }
+
+    func applyFixedWindowPreset(_ preset: WindowSizePreset, visibleFrame: CGRect) {
+        let size = ScreenPositioning.responsiveViewport(preset: preset.standard ?? .custom,
+            custom: preset.fraction, legacySize: fixedViewportSize, visibleFrame: visibleFrame)
+        if let standard = preset.standard, let nominal = standard.size {
+            setFixedViewport(size: nominal, fraction: nil, standard: standard, presetID: preset.id)
+        } else {
+            setFixedViewport(size: size, fraction: preset.fraction, presetID: preset.id)
+        }
+    }
+
+    /// Legacy shared Custom slot, read only for upgrade/older backup compatibility.
     var savedCustomViewportFraction: ViewportFraction? {
         get {
             guard let data = defaults.data(forKey: Self.savedCustomViewportFractionKey) else { return nil }
@@ -306,6 +411,7 @@ final class AppPreferencesStore {
             return try? JSONDecoder().decode(ViewportFraction.self, from: data)
         }
         set {
+            defaults.removeObject(forKey: Self.fixedWindowPresetIDKey)
             if let newValue, let data = try? JSONEncoder().encode(newValue) {
                 defaults.set(data, forKey: Self.fixedViewportFractionKey)
                 defaults.set(SimpleViewportPreset.custom.rawValue, forKey: Self.fixedViewportPresetKey)
@@ -345,6 +451,7 @@ final class AppPreferencesStore {
             let preset = (SimpleViewportPreset.matching(normalized) ?? .custom).presentationPreset
             let changedPreset = fixedViewportPreset != preset
             defaults.removeObject(forKey: Self.fixedViewportFractionKey)
+            defaults.removeObject(forKey: Self.fixedWindowPresetIDKey)
             defaults.set(preset.rawValue, forKey: Self.fixedViewportPresetKey)
             guard hadFraction || changedPreset || !hasStoredFixedViewportSize
                     || abs(current.width - normalized.width) > 0.001
@@ -361,9 +468,12 @@ final class AppPreferencesStore {
     }
 
     /// Commit the fixed size pair together; observers never see half a resize.
-    func setFixedViewport(size: CGSize, fraction: ViewportFraction?) {
+    func setFixedViewport(size: CGSize, fraction: ViewportFraction?,
+                          standard: SimpleViewportPreset = .custom, presetID: String? = nil) {
         let normalized = Self.normalizedFixedViewportSize(size)
-        defaults.set(SimpleViewportPreset.custom.rawValue, forKey: Self.fixedViewportPresetKey)
+        defaults.set((fraction == nil ? standard : .custom).rawValue, forKey: Self.fixedViewportPresetKey)
+        if let presetID { defaults.set(presetID, forKey: Self.fixedWindowPresetIDKey) }
+        else { defaults.removeObject(forKey: Self.fixedWindowPresetIDKey) }
         defaults.set(Double(normalized.width), forKey: Self.fixedViewportWidthKey)
         defaults.set(Double(normalized.height), forKey: Self.fixedViewportHeightKey)
         if let fraction, let data = try? JSONEncoder().encode(fraction) {
@@ -377,7 +487,10 @@ final class AppPreferencesStore {
     /// Restore the complete sizing configuration before notifying the controller.
     func restoreWindowSizing(followPreferredSize: Bool, fixedSize: CGSize?,
                              fixedFraction: ViewportFraction?, savedCustom: ViewportFraction?,
-                             fixedPreset: SimpleViewportPreset? = nil) {
+                             fixedPreset: SimpleViewportPreset? = nil,
+                             presets: [WindowSizePreset]? = nil, fixedPresetID: String? = nil) {
+        let restoredPresets = presets ?? WindowSizePreset.migrated(legacy: savedCustom)
+        guard WindowSizePreset.valid(restoredPresets) else { return }
         defaults.set(followPreferredSize, forKey: Self.followPreferredSizeKey)
         if let fixedSize {
             let normalized = Self.normalizedFixedViewportSize(fixedSize)
@@ -399,6 +512,10 @@ final class AppPreferencesStore {
             defaults.removeObject(forKey: Self.fixedViewportPresetKey)
         }
         savedCustomViewportFraction = savedCustom
+        if let fixedPresetID { defaults.set(fixedPresetID, forKey: Self.fixedWindowPresetIDKey) }
+        else { defaults.removeObject(forKey: Self.fixedWindowPresetIDKey) }
+        // Backup decode validates the list before any profile mutation.
+        _ = storeWindowPresets(restoredPresets)
         NotificationCenter.default.post(name: .floatTabsWindowSizeModeDidChange, object: self)
     }
 

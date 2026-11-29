@@ -223,6 +223,7 @@ final class AppCoordinator {
             preferencesStore: preferencesStore,
             attentionSoundAssetStore: attentionSoundAssetStore,
             attentionSoundPlayer: attentionSoundPlayer,
+            onCaptureWindowPreset: { [weak self] in self?.panelController.currentWindowPresetFraction() },
             onExportBackup: { [weak self] url in
                 guard let self else { throw FloatTabsBackupError.restoreFailed }
                 try self.exportBackup(to: url)
@@ -820,7 +821,8 @@ final class AppCoordinator {
         _ = try? backupService.writeAutomaticVersionSnapshot(makeBackupDocument())
     }
 
-    private func makeBackupDocument(now: Date = Date()) -> FloatTabsBackupDocument {
+    private func makeBackupDocument(now: Date = Date()) throws -> FloatTabsBackupDocument {
+        guard preferencesStore.canEditWindowPresets else { throw FloatTabsBackupError.restoreFailed }
         let shortcut = KeyboardShortcuts.getShortcut(for: .toggleFloatTabs)
         let shortcutBackup = shortcut.map {
             FloatTabsBackupShortcut(
@@ -862,6 +864,8 @@ final class AppCoordinator {
                 fixedViewportFraction: preferencesStore.fixedViewportFraction,
                 fixedViewportPreset: preferencesStore.hasStoredFixedViewportSize ? preferencesStore.fixedViewportPreset : nil,
                 savedCustomViewportFraction: preferencesStore.savedCustomViewportFraction,
+                windowSizePresets: preferencesStore.windowSizePresets,
+                fixedWindowPresetID: preferencesStore.fixedWindowPresetID,
                 isTabRailCollapsed: preferencesStore.isTabRailCollapsed,
                 menuBarDisplayMode: preferencesStore.menuBarDisplayMode,
                 attentionStyle: preferencesStore.attentionStyle,
@@ -926,7 +930,9 @@ final class AppCoordinator {
             fixedSize: fixedSize,
             fixedFraction: imported.globalPreferences.fixedViewportFraction,
             savedCustom: imported.globalPreferences.savedCustomViewportFraction,
-            fixedPreset: imported.globalPreferences.fixedViewportPreset
+            fixedPreset: imported.globalPreferences.fixedViewportPreset,
+            presets: imported.globalPreferences.windowSizePresets,
+            fixedPresetID: imported.globalPreferences.fixedWindowPresetID
         )
         if let isTabRailCollapsed = imported.globalPreferences.isTabRailCollapsed {
             preferencesStore.isTabRailCollapsed = isTabRailCollapsed
