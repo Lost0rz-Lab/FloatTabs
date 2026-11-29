@@ -1132,7 +1132,7 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(menu.item(withTitle: "Website Mode")?.submenu?.items.map(\.title), ["Desktop", "Mobile"])
         XCTAssertEqual(
             menu.item(withTitle: "Window Size")?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.title),
-            ["Portrait", "Landscape", "Large", "Custom…"]
+            ["Portrait", "Landscape", "Large", "Custom", "Save Current Size as Custom"]
         )
         let zoomItems = try! XCTUnwrap(menu.item(withTitle: "Zoom")?.submenu?.items)
         XCTAssertEqual(zoomItems[0].title, "Zoom In")
@@ -1158,6 +1158,39 @@ final class ExternalShellTests: XCTestCase {
             ["Default"]
         )
         XCTAssertFalse(actionTitles.contains("Rename…"))
+    }
+
+    func testReusableCustomSizeMenuUsesSharedValueAndSavesOnlyActiveTab() throws {
+        let (_, zone) = makeZoneHarness()
+        let active = makeProfile(order: 0, name: "First")
+        let other = makeProfile(order: 1, name: "Second")
+        var saved: ViewportFraction?
+        var applied: UUID?
+        zone.savedCustomViewportProvider = { saved }
+        zone.onSaveCurrentWindowSize = { _ in
+            saved = ViewportFraction(width: 0.4, height: 0.8)
+        }
+        zone.onSetWindowSize = { id, preset in
+            if preset == .custom { applied = id }
+        }
+        zone.apply(profiles: [active, other], activeTabID: active.id)
+        let first = try XCTUnwrap(zone.tabView(for: active.id))
+        let second = try XCTUnwrap(zone.tabView(for: other.id))
+        func sizeMenu(_ tab: ExternalWebAppTabView) throws -> NSMenu {
+            try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Window Size")?.submenu)
+        }
+        let initial = try sizeMenu(first)
+        XCTAssertFalse(try XCTUnwrap(initial.item(withTitle: "Custom")).isEnabled)
+        let save = try XCTUnwrap(initial.item(withTitle: "Save Current Size as Custom"))
+        XCTAssertTrue(save.isEnabled)
+        initial.performActionForItem(at: initial.index(of: save))
+        XCTAssertNotNil(saved)
+        let next = try sizeMenu(second)
+        XCTAssertFalse(try XCTUnwrap(next.item(withTitle: "Save Current Size as Custom")).isEnabled)
+        let custom = try XCTUnwrap(next.item(withTitle: "Custom"))
+        XCTAssertTrue(custom.isEnabled)
+        next.performActionForItem(at: next.index(of: custom))
+        XCTAssertEqual(applied, other.id)
     }
 
     func testFixedWindowModeDisablesPerTabWindowSizeMenu() {

@@ -860,6 +860,7 @@ final class AppCoordinator {
                 fixedViewportWidth: Double(preferencesStore.fixedViewportSize.width),
                 fixedViewportHeight: Double(preferencesStore.fixedViewportSize.height),
                 fixedViewportFraction: preferencesStore.fixedViewportFraction,
+                savedCustomViewportFraction: preferencesStore.savedCustomViewportFraction,
                 isTabRailCollapsed: preferencesStore.isTabRailCollapsed,
                 menuBarDisplayMode: preferencesStore.menuBarDisplayMode,
                 attentionStyle: preferencesStore.attentionStyle,
@@ -918,6 +919,7 @@ final class AppCoordinator {
             preferencesStore.fixedViewportSize = CGSize(width: width, height: height)
         }
         preferencesStore.fixedViewportFraction = imported.globalPreferences.fixedViewportFraction
+        preferencesStore.savedCustomViewportFraction = imported.globalPreferences.savedCustomViewportFraction
         if let isTabRailCollapsed = imported.globalPreferences.isTabRailCollapsed {
             preferencesStore.isTabRailCollapsed = isTabRailCollapsed
             panelController.applyRestoredRailCollapse(isTabRailCollapsed)

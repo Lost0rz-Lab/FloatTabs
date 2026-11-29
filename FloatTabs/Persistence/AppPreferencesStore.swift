@@ -135,6 +135,7 @@ final class AppPreferencesStore {
     static let fixedViewportWidthKey = "FloatTabs.fixedViewportWidth"
     static let fixedViewportHeightKey = "FloatTabs.fixedViewportHeight"
     static let fixedViewportFractionKey = "FloatTabs.fixedViewportFraction"
+    static let savedCustomViewportFractionKey = "FloatTabs.savedCustomViewportFraction"
     static let menuBarDisplayModeKey = "FloatTabs.menuBarDisplayMode"
     static let attentionSoundEnabledKey = "FloatTabs.attentionSoundEnabled"
     static let attentionSoundNameKey = "FloatTabs.attentionSoundName"
@@ -279,6 +280,21 @@ final class AppPreferencesStore {
     var windowSizeMode: PanelWindowSizeMode {
         get { followPreferredSize ? .perWebApp : .fixed }
         set { followPreferredSize = newValue == .perWebApp }
+    }
+
+    /// Explicitly saved reusable preset. Independent of each app and Fixed mode.
+    var savedCustomViewportFraction: ViewportFraction? {
+        get {
+            guard let data = defaults.data(forKey: Self.savedCustomViewportFractionKey) else { return nil }
+            return try? JSONDecoder().decode(ViewportFraction.self, from: data)
+        }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Self.savedCustomViewportFractionKey)
+            } else {
+                defaults.removeObject(forKey: Self.savedCustomViewportFractionKey)
+            }
+        }
     }
 
     /// The shared viewport used only while Fixed mode is active. It never

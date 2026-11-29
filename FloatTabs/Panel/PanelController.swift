@@ -3762,18 +3762,14 @@ final class PanelController: NSObject, NSWindowDelegate {
                 renderingProfile: profile.renderingProfile.settingWebsiteMode(mode)
             )
         }
+        rail.savedCustomViewportProvider = { [weak self] in
+            self?.preferencesStore.savedCustomViewportFraction
+        }
         rail.onSetWindowSize = { [weak self] id, preset in
-            guard let self,
-                  self.preferencesStore.windowSizeMode == .perWebApp,
-                  let profile = self.tabStore.profiles.first(where: { $0.id == id }),
-                  preset.size != nil,
-                  self.tabStore.updateRenderingProfile(
-                    id: id,
-                    renderingProfile: profile.renderingProfile.settingSimplePreset(preset)
-                  ) else { return }
-            if self.tabStore.activeTabID == id {
-                self.applyPreferredViewport(self.resolvedViewport(profile.renderingProfile.settingSimplePreset(preset)))
-            }
+            self?.setWindowSizePreset(preset, for: id)
+        }
+        rail.onSaveCurrentWindowSize = { [weak self] id in
+            self?.saveCurrentWindowSizeAsCustom(for: id)
         }
         rail.onSetZoom = { [weak self] id, zoom in
             _ = self?.tabStore.updateZoom(id: id, zoom: zoom)
@@ -6678,6 +6674,42 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func endRailModalInteraction() {
         rootView.externalControlZoneView.setModalPresentationActive(false)
+    }
+
+    private func setWindowSizePreset(_ preset: SimpleViewportPreset, for id: UUID) {
+        guard preferencesStore.windowSizeMode == .perWebApp,
+              !sourceHostController.isSessionLocked,
+              let profile = tabStore.profiles.first(where: { $0.id == id }) else { return }
+        var updated = profile.renderingProfile.settingSimplePreset(preset)
+        if preset == .custom {
+            guard let saved = preferencesStore.savedCustomViewportFraction,
+                  let visible = sizingVisibleFrame else { return }
+            let viewport = ScreenPositioning.responsiveViewport(preset: .custom,
+                custom: saved, legacySize: profile.renderingProfile.viewportSize, visibleFrame: visible)
+            updated = profile.renderingProfile.settingViewport(viewport)
+            updated.customViewportFraction = saved
+        }
+        guard tabStore.updateRenderingProfile(id: id, renderingProfile: updated) else { return }
+        if tabStore.activeTabID == id {
+            applyPreferredViewport(resolvedViewport(updated))
+        }
+    }
+
+    private func saveCurrentWindowSizeAsCustom(for id: UUID) {
+        guard preferencesStore.windowSizeMode == .perWebApp,
+              !sourceHostController.isSessionLocked,
+              hasPositionedPanel, requestedVisibility,
+              tabStore.activeTabID == id,
+              let active = tabStore.activeProfile,
+              let visible = sizingVisibleFrame else { return }
+        let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
+        let fraction = ViewportFraction(viewport: viewport, visibleFrame: visible)
+        var updated = active.renderingProfile.settingViewport(viewport)
+        updated.customViewportFraction = fraction
+        guard tabStore.updateRenderingProfile(id: id, renderingProfile: updated) else { return }
+        preferencesStore.savedCustomViewportFraction = fraction
+        preferredPanelSize = panel.frame.size
+        persistPanelFrame()
     }
 
     private func handleManualResizeEnded() {

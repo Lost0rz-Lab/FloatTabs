@@ -354,6 +354,20 @@ final class AppPreferencesStoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(SimpleViewportPreset.matching(second.fixedViewportSize))
     }
 
+    func testSavedCustomViewportPersistsIndependentlyOfFixedSize() {
+        let store = AppPreferencesStore(defaults: defaults)
+        let shared = ViewportFraction(width: 0.43, height: 0.77)
+        XCTAssertNil(store.savedCustomViewportFraction)
+        store.savedCustomViewportFraction = shared
+        store.fixedViewportFraction = ViewportFraction(width: 0.6, height: 0.8)
+        store.fixedViewportSize = SimpleViewportPreset.wide.size!
+        let restored = AppPreferencesStore(defaults: defaults)
+        XCTAssertEqual(restored.savedCustomViewportFraction, shared)
+        XCTAssertEqual(restored.fixedViewportPreset, .wide)
+        restored.savedCustomViewportFraction = nil
+        XCTAssertNil(AppPreferencesStore(defaults: defaults).savedCustomViewportFraction)
+    }
+
     func testFixedCustomFractionPersistsAndPresetSelectionClearsIt() {
         let store = AppPreferencesStore(defaults: defaults)
         store.fixedViewportFraction = ViewportFraction(width: 0.4, height: 0.8)
