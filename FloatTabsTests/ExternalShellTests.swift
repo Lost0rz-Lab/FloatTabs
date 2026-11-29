@@ -3838,14 +3838,30 @@ final class ExternalShellTests: XCTestCase {
     }
 
     func testWindowEdgeDragViewExposesContextMenu() {
-        let shell = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 688, height: 844))
-        let edge = WebSourceEdgeDragView(targetWindow: shell)
+        let shell = FloatingPanel(contentRect: NSRect(origin: .zero, size: PanelMetrics.defaultPanelSize))
+        let root = PanelRootView()
+        shell.contentView = root
+        let host = FullscreenSourceHostController(
+            container: root.webPanelContainerView,
+            topLeftResizeHandle: root.topLeftResizeHandleView,
+            topRightResizeHandle: root.topRightResizeHandleView,
+            resizeHandle: root.resizeHandleView,
+            resizeReadout: root.resizeReadoutView,
+            shellWindow: shell
+        )
         let expected = NSMenu(title: "Window")
-        edge.onWindowSizeMenu = { expected }
-        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+        host.onWindowSizeMenu = { expected }
+        let content = try! XCTUnwrap(host.window.contentView)
+        content.frame = NSRect(origin: .zero, size: PanelMetrics.defaultViewportSize)
+        content.layoutSubtreeIfNeeded()
+        let point = NSPoint(x: content.bounds.midX, y: content.bounds.maxY - 6)
+        let edge = try! XCTUnwrap(content.hitTest(point) as? WebSourceEdgeDragView)
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
                                        timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1,
                                        clickCount: 1, pressure: 1)!
         XCTAssertTrue(edge.menu(for: event) === expected)
+        XCTAssertFalse(content.hitTest(NSPoint(x: content.bounds.midX, y: content.bounds.midY)) is WebSourceEdgeDragView)
+        XCTAssertTrue(content.hitTest(NSPoint(x: 6, y: 6)) === host.railFoldControl)
     }
 
     func testGroupSelectionCannotOverrideGlobalWindowBorder() throws {

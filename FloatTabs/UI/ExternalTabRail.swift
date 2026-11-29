@@ -1826,7 +1826,7 @@ final class ExternalControlZoneView: NSView {
             if let groupControl = control as? WebAppGroupControl {
                 groupControl.setAlwaysOpensMenu(groupControl.option.isActive && groupControls.count > visibleGroups.count)
                 groupControl.setHasHiddenGroupUnread(
-                    hiddenGroupsHaveUnread && groupControl === visibleGroups.last
+                    hiddenGroupsHaveUnread && groupControl.option.isActive
                 )
                 groupControl.isHidden = isRailCollapsed
             }
@@ -7083,7 +7083,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         }
         CATransaction.commit()
 
-        let symbolName = option.isActive ? "square.grid.2x2.fill" : "square.grid.2x2"
+        let symbolName = alwaysOpensMenu ? "chevron.down" : (option.isActive ? "square.grid.2x2.fill" : "square.grid.2x2")
         if let symbol = NSImage(
             systemSymbolName: symbolName,
             accessibilityDescription: nil
@@ -7105,7 +7105,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         label.textColor = option.isActive ? .labelColor : .secondaryLabelColor
     }
 
-    private func makeSwitcherMenu() -> NSMenu {
+    func makeSwitcherMenu() -> NSMenu {
         let displayGroupName = L10n.defaultDisplayName(option.name)
         let menu = NSMenu(title: L10n.tr("Tab Groups", "标签分组"))
         for groupOption in allOptions {

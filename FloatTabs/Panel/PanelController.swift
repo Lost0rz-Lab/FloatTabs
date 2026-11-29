@@ -3763,7 +3763,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     @objc private func setWindowEdgeSizeFromMenu(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
+        guard !sourceHostController.isSessionLocked,
+              let raw = sender.representedObject as? String,
               let preset = SimpleViewportPreset(rawValue: raw) else { return }
         applyWindowSizePreset(preset, to: tabStore.activeTabID)
     }
@@ -3773,7 +3774,6 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func applyWindowSizePreset(_ preset: SimpleViewportPreset, to slotID: UUID?) {
-        guard !sourceHostController.isSessionLocked else { return }
         if preset == .custom {
             presentCustomWindowSizeEditor(slotID: slotID)
             return
@@ -3824,8 +3824,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.endRailModalInteraction()
-                guard response == .alertFirstButtonReturn, self.preferencesStore.windowSizeMode == mode,
-                      !self.sourceHostController.isSessionLocked else { return }
+                guard response == .alertFirstButtonReturn,
+                      self.preferencesStore.windowSizeMode == mode else { return }
+                modalHost.endEditing(for: nil)
                 guard let w = Double(width.stringValue), let h = Double(height.stringValue),
                       w.isFinite, h.isFinite, (5...100).contains(w), (5...100).contains(h) else {
                     NSSound.beep()

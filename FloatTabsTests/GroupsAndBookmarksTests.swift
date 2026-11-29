@@ -717,37 +717,46 @@ final class GroupsAndBookmarksTests: XCTestCase {
         XCTAssertNil(updated.browserProfileID)
     }
 
-    func testCompactRailKeepsFourGroupsVisibleAndNonOverlapping() {
+    func testCompactRailKeepsFourGroupsVisibleAndNonOverlapping() throws {
         let zone = ExternalControlZoneView(frame: NSRect(x: 0, y: 0, width: 76, height: 424))
-        let ids = (0..<3).map { _ in UUID() }
-        let options = [WebAppGroupMenuOption(id: nil, name: "Default", borderTheme: nil,
-                                             customBorderColorHex: nil, isDefault: true, isActive: false, slotCount: 0)]
-            + ids.enumerated().map { index, id in
-                WebAppGroupMenuOption(id: id, name: "Group \(index)", borderTheme: .green,
-                                      customBorderColorHex: nil, isDefault: false, isActive: index == 2, slotCount: 0)
-            }
-        let store = TabStore(repository: MemoryProfileRepository())
-        let profiles = (0..<12).compactMap { index in
-            store.add(name: "Tab \(index)", homeURL: URL(string: "https://example.com/\(index)")!)
+        let repo = MemoryProfileRepository()
+        let store = TabStore(repository: repo)
+        let groups = try (0..<4).map { index in
+            try XCTUnwrap(store.createGroup(name: "Group \(index)", borderTheme: .green,
+                                             customBorderColorHex: nil, selectImmediately: true))
         }
-        zone.apply(profiles: profiles, activeTabID: profiles.first?.id)
-        zone.setGroupsSnapshot(options: options, activeGroupID: ids.last)
+        let profiles = try (0..<12).map { index in
+            try XCTUnwrap(store.add(name: "Tab \(index)", homeURL: URL(string: "https://example.com/\(index)")!))
+        }
+        let reloaded = TabStore(repository: repo)
+        XCTAssertEqual(reloaded.orderedGroups.map(\.id), groups.map(\.id))
+        XCTAssertEqual(reloaded.activeGroupID, groups.last?.id)
+        XCTAssertEqual(Set(reloaded.activeGroupProfiles.map(\.id)), Set(profiles.map(\.id)))
+        zone.apply(profiles: reloaded.activeGroupProfiles, activeTabID: reloaded.activeTabID)
+        zone.setGroupsSnapshot(options: reloaded.groupMenuOptions, activeGroupID: reloaded.activeGroupID)
         zone.layoutSubtreeIfNeeded()
         XCTAssertTrue(zone.isUsingCompactLayout)
         let controls = zone.visibleGroupControlsForTesting
         XCTAssertEqual(controls.count, 4)
-        XCTAssertTrue(controls.contains { $0.option.id == ids.last && !$0.isHidden })
+        let active = try XCTUnwrap(controls.first { $0.option.isActive })
+        XCTAssertEqual(active.option.id, groups.last?.id)
         for (index, first) in controls.enumerated() {
             XCTAssertFalse(first.isHidden)
             XCTAssertTrue(zone.bounds.contains(first.frame))
+            XCTAssertTrue(zone.hitTest(NSPoint(x: first.frame.midX, y: first.frame.midY)) === first)
             for second in controls.dropFirst(index + 1) {
                 XCTAssertFalse(first.frame.intersects(second.frame))
             }
+        }
+        let switcher = active.makeSwitcherMenu()
+        for group in groups {
+            XCTAssertTrue(switcher.items.contains { $0.representedObject as? String == group.id.uuidString })
         }
         zone.frame.size.height = 1200
         zone.needsLayout = true
         zone.layoutSubtreeIfNeeded()
         XCTAssertEqual(zone.visibleGroupControlsForTesting.count, 4)
+        XCTAssertEqual(repo.state.groups.map(\.id), groups.map(\.id))
     }
 
     func testFifthHiddenGroupWithUnreadShowsOverflowUnreadIndicatorOnVisibleGroupControls() {
