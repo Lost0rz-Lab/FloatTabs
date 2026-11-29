@@ -3353,6 +3353,10 @@ final class PanelController: NSObject, NSWindowDelegate {
             .makeContextMenu().items.first(where: { $0.title == L10n.tr("Window Size", "窗口尺寸") })?.submenu
     }
 
+    var debugWindowPresetSheetHost: NSWindow? {
+        modalPresentationHostWindow()
+    }
+
     var debugPanelFrame: NSRect {
         panel.frame
     }
