@@ -1232,6 +1232,8 @@ private final class AppearanceSettingsViewController: NSViewController {
         action: nil
     )
     private let fixedSizeControl = NSPopUpButton()
+    private let applyPresetButton = NSButton(title: L10n.tr("Apply", "应用"), target: nil, action: nil)
+    private let appliedPresetLabel = NSTextField(wrappingLabelWithString: "")
     private let fixedSizeSection = NSStackView()
     private let onCaptureWindowPreset: () -> ViewportFraction?
     private var selectedPresetID: String?
@@ -1287,6 +1289,14 @@ private final class AppearanceSettingsViewController: NSViewController {
         fixedSizeControl.target = self
         fixedSizeControl.action = #selector(fixedSizePresetChanged(_:))
         fixedSizeControl.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        applyPresetButton.target = self
+        applyPresetButton.action = #selector(applyFixedPresetPressed(_:))
+        appliedPresetLabel.font = .systemFont(ofSize: 11.5)
+        appliedPresetLabel.textColor = .secondaryLabelColor
+        let pickerRow = NSStackView(views: [fixedSizeControl, applyPresetButton])
+        pickerRow.orientation = .horizontal
+        pickerRow.alignment = .centerY
+        pickerRow.spacing = 8
 
         savePresetButton.target = self
         savePresetButton.action = #selector(savePresetPressed(_:))
@@ -1301,7 +1311,8 @@ private final class AppearanceSettingsViewController: NSViewController {
         actions.spacing = 8
         fixedSizeSection.setViews([
             Self.titleLabel(L10n.tr("Window Presets", "窗口预设")),
-            fixedSizeControl,
+            pickerRow,
+            appliedPresetLabel,
             actions,
             resetPresetsButton,
         ], in: .leading)
@@ -1424,12 +1435,17 @@ private final class AppearanceSettingsViewController: NSViewController {
 
     @objc private func fixedSizePresetChanged(_ sender: NSPopUpButton) {
         guard let id = sender.selectedItem?.representedObject as? String,
-              let preset = preferencesStore.windowSizePresets.first(where: { $0.id == id }) else { return }
+              preferencesStore.windowSizePresets.contains(where: { $0.id == id }) else { return }
         selectedPresetID = id
-        if preferencesStore.windowSizeMode == .fixed {
-            let reference = ScreenPositioning.targetScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
-            preferencesStore.applyFixedWindowPreset(preset, visibleFrame: reference)
-        }
+        synchronizeFixedSizeControls()
+    }
+
+    @objc private func applyFixedPresetPressed(_ sender: NSButton) {
+        guard preferencesStore.windowSizeMode == .fixed,
+              let id = selectedPresetID,
+              let preset = preferencesStore.windowSizePresets.first(where: { $0.id == id }) else { return }
+        let reference = ScreenPositioning.targetScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        preferencesStore.applyFixedWindowPreset(preset, visibleFrame: reference)
         synchronizeFixedSizeControls()
     }
 
@@ -1489,13 +1505,19 @@ private final class AppearanceSettingsViewController: NSViewController {
     @objc private func resetPresetsPressed(_ sender: NSButton) {
         guard let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
+        let recovering = !preferencesStore.canEditWindowPresets
         alert.messageText = L10n.tr("Restore Default Presets?", "恢复默认预设？")
-        alert.informativeText = L10n.tr("Custom presets and existing window sizes are kept.", "保留自定义预设和已应用的窗口尺寸。")
+        alert.informativeText = recovering
+            ? L10n.tr("The unreadable preset library will be archived locally and replaced by the three defaults. Existing window sizes and other settings are kept.", "无法读取的预设库将留存本地备份并恢复为三个默认预设。已应用的窗口尺寸及其他设置不变。")
+            : L10n.tr("Custom presets and existing window sizes are kept.", "保留自定义预设和已应用的窗口尺寸。")
         alert.addButton(withTitle: L10n.tr("Restore", "恢复"))
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            if !self.preferencesStore.resetFactoryWindowPresets() { WindowPresetSaveDialog.showFailure(attachedTo: window) }
+            let saved = recovering
+                ? self.preferencesStore.recoverUnreadableWindowPresets()
+                : self.preferencesStore.resetFactoryWindowPresets()
+            if !saved { WindowPresetSaveDialog.showFailure(attachedTo: window) }
         }
     }
 
@@ -1553,17 +1575,22 @@ private final class AppearanceSettingsViewController: NSViewController {
         let presets = preferencesStore.windowSizePresets
         let canEdit = preferencesStore.canEditWindowPresets
         let isFixed = preferencesStore.windowSizeMode == .fixed
-        if isFixed {
-            let currentID = preferencesStore.fixedWindowPresetID
-            // An unmatched fixed snapshot must remain intact, not be silently
-            // replaced by the first available template.
-            selectedPresetID = presets.first(where: {
-                (currentID == nil || currentID == $0.id)
-                    && $0.matches(preset: preferencesStore.fixedViewportPreset, fraction: preferencesStore.fixedViewportFraction)
-            })?.id
-        } else if !presets.contains(where: { $0.id == selectedPresetID }) {
-            selectedPresetID = presets.first?.id
+        let currentID = preferencesStore.fixedWindowPresetID
+        let applied = presets.first(where: {
+            (currentID == nil || currentID == $0.id)
+                && $0.matches(preset: preferencesStore.fixedViewportPreset, fraction: preferencesStore.fixedViewportFraction)
+        })
+        // Picker selection is a management target, not an applied size.
+        // Only an explicit Apply action changes the fixed window snapshot.
+        if !presets.contains(where: { $0.id == selectedPresetID }) {
+            selectedPresetID = (isFixed ? applied?.id : nil) ?? presets.first?.id
         }
+        applyPresetButton.isHidden = !isFixed
+        applyPresetButton.isEnabled = canEdit && selectedPresetID != nil
+        appliedPresetLabel.isHidden = !isFixed
+        appliedPresetLabel.stringValue = applied.map {
+            L10n.tr("Applied: ", "已应用：") + $0.displayName
+        } ?? L10n.tr("Current size (not a saved preset)", "当前尺寸（未匹配已保存预设）")
         fixedSizeControl.removeAllItems()
         fixedSizeControl.menu?.autoenablesItems = false
         if selectedPresetID == nil {
@@ -1587,7 +1614,7 @@ private final class AppearanceSettingsViewController: NSViewController {
         savePresetButton.isEnabled = canEdit
         renamePresetButton.isEnabled = canEdit && selectedPresetID != nil
         deletePresetButton.isEnabled = canEdit && selectedPresetID != nil
-        resetPresetsButton.isEnabled = canEdit
+        resetPresetsButton.isEnabled = true
     }
 
     private static func titleLabel(_ text: String) -> NSTextField {
