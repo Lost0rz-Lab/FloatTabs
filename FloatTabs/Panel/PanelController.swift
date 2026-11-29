@@ -3360,6 +3360,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         sourceHostController.onWindowSizeMenu?()
     }
 
+    var debugWindowSizeNeedsRestoreClamp: Bool { shouldClampAfterFullscreen }
+
     var debugPanelFrame: NSRect {
         panel.frame
     }
@@ -3815,8 +3817,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
         helper.configure(alert: alert, host: modalHost, apply: apply)
         beginRailModalInteraction()
-        alert.beginSheetModal(for: modalHost) { [weak self] response in
+        alert.beginSheetModal(for: modalHost) { [weak self, alert] response in
             Task { @MainActor [weak self] in
+                defer { withExtendedLifetime(alert) {} }
                 guard let self else { return }
                 self.endRailModalInteraction()
                 guard response == .alertFirstButtonReturn,
@@ -8388,24 +8391,29 @@ final class WindowSizeEditorAccessory: NSObject, NSTextFieldDelegate {
     let view: NSStackView
     let width: NSTextField
     let height: NSTextField
-    private let errorLabel = NSTextField(labelWithString: "")
+    private let errorLabel: NSTextField
     private weak var alert: NSAlert?
     private weak var host: NSWindow?
     private weak var applyButton: NSButton?
     private(set) var result: ViewportFraction?
 
     init(initial: ViewportFraction) {
-        width = NSTextField(string: String(format: "%.2f", Double(initial.width * 100)))
-        height = NSTextField(string: String(format: "%.2f", Double(initial.height * 100)))
-        let row = NSStackView(views: [NSTextField(labelWithString: L10n.tr("Width %", "宽度 %")), width,
-                                      NSTextField(labelWithString: L10n.tr("Height %", "高度 %")), height])
+        let widthField = NSTextField(string: String(format: "%.2f", Double(initial.width * 100)))
+        let heightField = NSTextField(string: String(format: "%.2f", Double(initial.height * 100)))
+        let errorField = NSTextField(labelWithString: "")
+        let row = NSStackView(views: [NSTextField(labelWithString: L10n.tr("Width %", "宽度 %")), widthField,
+                                      NSTextField(labelWithString: L10n.tr("Height %", "高度 %")), heightField])
         row.orientation = .horizontal
         row.spacing = 8
-        view = NSStackView(views: [row, errorLabel])
-        view.orientation = .vertical
-        view.alignment = .leading
-        view.spacing = 6
-        view.frame = NSRect(x: 0, y: 0, width: 330, height: 50)
+        let stack = NSStackView(views: [row, errorField])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.frame = NSRect(x: 0, y: 0, width: 330, height: 50)
+        width = widthField
+        height = heightField
+        errorLabel = errorField
+        view = stack
         super.init()
         width.setAccessibilityLabel(L10n.tr("Width percent", "宽度百分比"))
         height.setAccessibilityLabel(L10n.tr("Height percent", "高度百分比"))
@@ -8445,7 +8453,7 @@ final class WindowSizeEditorAccessory: NSObject, NSTextFieldDelegate {
     }
 
     @objc private func confirm(_ sender: NSButton) {
-        guard let alert, let host else { return }
+        guard let alert, let host, host.attachedSheet === alert.window else { return }
         alert.window.endEditing(for: nil)
         guard let fraction = Self.parse(width: width.stringValue, height: height.stringValue) else {
             refreshValidation()

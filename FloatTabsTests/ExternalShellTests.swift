@@ -3035,6 +3035,28 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(pool.runtimeDiagnosticIdentity(for: sourceProfile.id), sourceIdentity)
         XCTAssertTrue(pool.existingWebView(for: sourceProfile.id) === sourceWebView)
         XCTAssertEqual(pool.count, 2)
+
+        // Window-size actions while a companion is visible may change only
+        // the selected profile (or shared preference), not the source Runtime.
+        let sourceRendering = try XCTUnwrap(store.profiles.first { $0.id == sourceProfile.id }).renderingProfile
+        func selectSize(_ preset: SimpleViewportPreset) throws {
+            let menu = try XCTUnwrap(controller.debugWindowEdgeSizeMenu())
+            let submenu = try XCTUnwrap(menu.items.first?.submenu)
+            let item = try XCTUnwrap(submenu.items.first { $0.representedObject as? String == preset.rawValue })
+            XCTAssertTrue(NSApplication.shared.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        }
+        try selectSize(.wide)
+        XCTAssertEqual(store.activeProfile?.renderingProfile.sizePreset, .wide)
+        XCTAssertEqual(store.profiles.first { $0.id == sourceProfile.id }?.renderingProfile, sourceRendering)
+        preferencesStore.windowSizeMode = .fixed
+        try selectSize(.large)
+        XCTAssertEqual(preferencesStore.fixedViewportPreset, .large)
+        XCTAssertEqual(store.activeProfile?.renderingProfile.sizePreset, .wide)
+        XCTAssertTrue(controller.debugWindowSizeNeedsRestoreClamp)
+        XCTAssertEqual(pool.runtimeDiagnosticIdentity(for: sourceProfile.id), sourceIdentity)
+        XCTAssertTrue(pool.existingWebView(for: sourceProfile.id) === sourceWebView)
+        XCTAssertTrue(controller.debugTransitionFullscreenSession(to: .exitingFullscreen))
+        XCTAssertNil(controller.debugWindowEdgeSizeMenu())
     }
 
     func testFullscreenCompanionDefersIncompatibleReadyRuntimeUnderRestoring() throws {
