@@ -3776,14 +3776,14 @@ final class PanelController: NSObject, NSWindowDelegate {
                 renderingProfile: profile.renderingProfile.settingWebsiteMode(mode)
             )
         }
-        rail.savedCustomViewportProvider = { [weak self] in
-            self?.preferencesStore.savedCustomViewportFraction
+        rail.windowPresetsProvider = { [weak self] in
+            self?.preferencesStore.windowSizePresets ?? []
         }
         rail.onSetWindowSize = { [weak self] id, preset in
             self?.setWindowSizePreset(preset, for: id)
         }
         rail.onSaveCurrentWindowSize = { [weak self] id in
-            self?.saveCurrentWindowSizeAsCustom(for: id)
+            self?.presentSaveWindowPreset(for: id)
         }
         rail.onSetZoom = { [weak self] id, zoom in
             _ = self?.tabStore.updateZoom(id: id, zoom: zoom)
@@ -6698,19 +6698,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         rootView.externalControlZoneView.setModalPresentationActive(false)
     }
 
-    private func setWindowSizePreset(_ preset: SimpleViewportPreset, for id: UUID) {
+    private func setWindowSizePreset(_ presetID: String, for id: UUID) {
         guard preferencesStore.windowSizeMode == .perWebApp,
               !sourceHostController.isSessionLocked,
-              let profile = tabStore.profiles.first(where: { $0.id == id }) else { return }
-        var updated = profile.renderingProfile.settingSimplePreset(preset)
-        if preset == .custom {
-            guard let saved = preferencesStore.savedCustomViewportFraction,
-                  let visible = sizingVisibleFrame else { return }
-            let viewport = ScreenPositioning.responsiveViewport(preset: .custom,
-                custom: saved, legacySize: profile.renderingProfile.viewportSize, visibleFrame: visible)
-            updated = profile.renderingProfile.settingViewport(viewport)
-            updated.customViewportFraction = saved
-        }
+              let profile = tabStore.profiles.first(where: { $0.id == id }),
+              let preset = preferencesStore.windowSizePresets.first(where: { $0.id == presetID }),
+              let visible = sizingVisibleFrame else { return }
+        let updated = preset.applying(to: profile.renderingProfile, visibleFrame: visible)
         isCommittingWindowSizePreset = true
         let committed = tabStore.updateRenderingProfile(id: id, renderingProfile: updated)
         isCommittingWindowSizePreset = false
@@ -6720,16 +6714,24 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func saveCurrentWindowSizeAsCustom(for id: UUID) {
-        guard preferencesStore.windowSizeMode == .perWebApp,
-              !sourceHostController.isSessionLocked,
+    /// Capture the floating window, never the settings window or an inactive Tab.
+    func currentWindowPresetFraction() -> ViewportFraction? {
+        guard !sourceHostController.isSessionLocked,
               hasPositionedPanel, requestedVisibility,
+              let visible = sizingVisibleFrame else { return nil }
+        return ViewportFraction(viewport: PanelMetrics.viewportSize(forPanelSize: panel.frame.size),
+                                visibleFrame: visible)
+    }
+
+    private func presentSaveWindowPreset(for id: UUID) {
+        guard preferencesStore.windowSizeMode == .perWebApp,
               tabStore.activeTabID == id,
-              let visible = sizingVisibleFrame else { return }
-        let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
-        // Saving a template is not applying it: retain the active app's
-        // preset, device identity and existing frame.
-        preferencesStore.savedCustomViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visible)
+              let fraction = currentWindowPresetFraction(),
+              let host = modalPresentationHostWindow(), host.attachedSheet == nil else { return }
+        beginRailModalInteraction()
+        WindowPresetSaveDialog.present(attachedTo: host, store: preferencesStore, fraction: fraction) { [weak self] in
+            self?.endRailModalInteraction()
+        }
     }
 
     private func handleManualResizeEnded() {

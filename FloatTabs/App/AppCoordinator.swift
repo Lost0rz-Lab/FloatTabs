@@ -223,6 +223,7 @@ final class AppCoordinator {
             preferencesStore: preferencesStore,
             attentionSoundAssetStore: attentionSoundAssetStore,
             attentionSoundPlayer: attentionSoundPlayer,
+            onCaptureWindowPreset: { [weak self] in self?.panelController.currentWindowPresetFraction() },
             onExportBackup: { [weak self] url in
                 guard let self else { throw FloatTabsBackupError.restoreFailed }
                 try self.exportBackup(to: url)

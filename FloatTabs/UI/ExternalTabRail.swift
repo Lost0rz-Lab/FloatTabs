@@ -943,9 +943,9 @@ final class ExternalControlZoneView: NSView {
     var onEdit: ((UUID) -> Void)?
     var onRemove: ((UUID) -> Void)?
     var onSetWebsiteMode: ((UUID, WebsiteMode) -> Void)?
-    var onSetWindowSize: ((UUID, SimpleViewportPreset) -> Void)?
+    var onSetWindowSize: ((UUID, String) -> Void)?
     var onSaveCurrentWindowSize: ((UUID) -> Void)?
-    var savedCustomViewportProvider: (() -> ViewportFraction?)?
+    var windowPresetsProvider: (() -> [WindowSizePreset])?
     var onSetZoom: ((UUID, CGFloat) -> Void)?
     var onSetResidency: ((UUID, SlotResidencyPolicy) -> Void)? // legacy command/test seam
     var onSetRuntimeRetention: ((UUID, SlotRuntimeRetentionPreference) -> Void)?
@@ -1509,8 +1509,8 @@ final class ExternalControlZoneView: NSView {
         view.onSaveCurrentWindowSize = { [weak self] slotID in
             self?.onSaveCurrentWindowSize?(slotID)
         }
-        view.savedCustomViewportProvider = { [weak self] in
-            self?.savedCustomViewportProvider?()
+        view.windowPresetsProvider = { [weak self] in
+            self?.windowPresetsProvider?() ?? WindowSizePreset.factory
         }
         view.onSetZoom = { [weak self] slotID, zoom in
             self?.onSetZoom?(slotID, zoom)
@@ -5335,9 +5335,9 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     var onEdit: ((UUID) -> Void)?
     var onRemove: ((UUID) -> Void)?
     var onSetWebsiteMode: ((UUID, WebsiteMode) -> Void)?
-    var onSetWindowSize: ((UUID, SimpleViewportPreset) -> Void)?
+    var onSetWindowSize: ((UUID, String) -> Void)?
     var onSaveCurrentWindowSize: ((UUID) -> Void)?
-    var savedCustomViewportProvider: (() -> ViewportFraction?)?
+    var windowPresetsProvider: (() -> [WindowSizePreset])?
     var onSetZoom: ((UUID, CGFloat) -> Void)?
     var onSetResidency: ((UUID, SlotResidencyPolicy) -> Void)? // legacy command/test seam
     var onSetRuntimeRetention: ((UUID, SlotRuntimeRetentionPreference) -> Void)?
@@ -5770,32 +5770,19 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
 
         let windowSize = NSMenuItem(title: L10n.tr("Window Size", "窗口尺寸"), action: nil, keyEquivalent: "")
         let windowSizeMenu = NSMenu(title: L10n.tr("Window Size", "窗口尺寸"))
-        for preset in SimpleViewportPreset.selectableCases where preset != .custom {
-            let item = NSMenuItem(title: preset.menuTitle, action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
+        let presets = windowPresetsProvider?() ?? WindowSizePreset.factory
+        let selectedID = presets.first(where: { $0.matches(renderingProfile) })?.id
+        for preset in presets {
+            let item = NSMenuItem(title: preset.displayName, action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = preset.rawValue
-            item.state = preset == renderingProfile.sizePreset.presentationPreset ? .on : .off
+            item.representedObject = preset.id
+            item.state = selectedID == preset.id ? .on : .off
             item.isEnabled = windowSizeEditingEnabled
             windowSizeMenu.addItem(item)
         }
-        let saved = savedCustomViewportProvider?()
-        let custom = NSMenuItem(title: L10n.tr("Custom", "自定义"), action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
-        custom.target = self
-        custom.representedObject = SimpleViewportPreset.custom.rawValue
-        custom.isEnabled = windowSizeEditingEnabled && saved != nil
-        custom.state = renderingProfile.sizePreset == .custom
-            && renderingProfile.devicePresetID == nil
-            && saved != nil
-            && renderingProfile.customViewportFraction == saved ? .on : .off
-        if let saved {
-            custom.toolTip = "\(Int((saved.width * 100).rounded()))% × \(Int((saved.height * 100).rounded()))%"
-        } else {
-            custom.toolTip = L10n.tr("Save a current window size first.", "请先保存当前窗口尺寸。")
-        }
-        windowSizeMenu.addItem(custom)
         windowSizeMenu.addItem(.separator())
         let save = NSMenuItem(
-            title: L10n.tr("Save Current Size as Custom", "保存当前尺寸为自定义"),
+            title: L10n.tr("Save Current Size…", "保存当前尺寸…"),
             action: #selector(saveCurrentWindowSizeFromMenu(_:)),
             keyEquivalent: ""
         )
@@ -5997,11 +5984,10 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     }
 
     @objc private func setWindowSizeFromMenu(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let preset = SimpleViewportPreset(rawValue: raw),
+        guard let id = sender.representedObject as? String,
               windowSizeEditingEnabled,
-              preset != .custom || savedCustomViewportProvider?() != nil else { return }
-        onSetWindowSize?(slotID, preset)
+              (windowPresetsProvider?() ?? WindowSizePreset.factory).contains(where: { $0.id == id }) else { return }
+        onSetWindowSize?(slotID, id)
     }
 
     @objc private func saveCurrentWindowSizeFromMenu(_ sender: NSMenuItem) {
