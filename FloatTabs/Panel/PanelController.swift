@@ -3345,8 +3345,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         rootView.webPanelContainerView.debugTriggerRestoringReload()
     }
 
-    var debugAppliedBorderTheme: PanelBorderTheme { rootView.interactionBorderView.appliedThemeForTesting }
-
     var debugPanelFrame: NSRect {
         panel.frame
     }
@@ -3710,13 +3708,22 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func synchronizeBorderTheme() {
-        // Group accent belongs to the group control only. The outer frame
-        // and rail controls always follow the global appearance preference.
-        let theme = preferencesStore.borderTheme
-        let customColor = preferencesStore.customBorderColor
-        rootView.interactionBorderView.apply(theme: theme, customColor: customColor)
-        sourceHostController.railFoldControl.apply(theme: theme, customColor: customColor)
-        rootView.companionRailFoldControlView.apply(theme: theme, customColor: customColor)
+        let resolved = tabStore.effectiveBorderAppearance(
+            globalTheme: preferencesStore.borderTheme,
+            globalCustomColor: preferencesStore.customBorderColor
+        )
+        rootView.interactionBorderView.apply(
+            theme: resolved.theme,
+            customColor: resolved.customColor
+        )
+        sourceHostController.railFoldControl.apply(
+            theme: resolved.theme,
+            customColor: resolved.customColor
+        )
+        rootView.companionRailFoldControlView.apply(
+            theme: resolved.theme,
+            customColor: resolved.customColor
+        )
         synchronizeGroupIndicators()
     }
 
@@ -8048,12 +8055,12 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         let initialCustomColor = initialCustomHex
             .flatMap(AppPreferencesStore.color(fromHex:))
-            ?? .systemBlue
+            ?? preferencesStore.customBorderColor
 
         let alert = NSAlert()
         alert.messageText = isCreating
             ? L10n.tr("New Tab Group", "新建标签分组")
-            : L10n.tr("Edit Group & Color", "编辑分组与颜色")
+            : L10n.tr("Edit Group & Border", "编辑分组与边框")
         alert.addButton(
             withTitle: isCreating
                 ? L10n.tr("Create Group", "创建分组")
@@ -8294,7 +8301,7 @@ private final class GroupBorderEditorAccessoryHelper: NSObject {
     ) {
         self.nameField = NSTextField(string: initialName)
         self.overrideCheckbox = NSButton(
-            checkboxWithTitle: L10n.tr("Custom Color for This Group Label", "为此分组标签单独指定颜色"),
+            checkboxWithTitle: L10n.tr("Custom Border Color for This Group", "为此分组单独指定边框颜色"),
             target: nil,
             action: nil
         )

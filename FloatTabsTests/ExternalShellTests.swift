@@ -3804,21 +3804,6 @@ final class ExternalShellTests: XCTestCase {
         )
     }
 
-    func testGroupSelectionCannotOverrideGlobalWindowBorder() throws {
-        let suite = "FloatTabsTests.BorderIsolation.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = AppPreferencesStore(defaults: defaults)
-        preferences.borderTheme = .blue
-        let (store, _, controller, _) = try makePhase6Harness(slotName: "BorderIsolation", preferencesStore: preferences)
-        XCTAssertTrue(store.updateGroup(id: nil, name: "Default", borderTheme: .green, customBorderColorHex: nil))
-        XCTAssertEqual(controller.debugAppliedBorderTheme, .blue)
-        _ = try XCTUnwrap(store.createGroup(name: "Media", borderTheme: .orange, selectImmediately: true))
-        XCTAssertEqual(controller.debugAppliedBorderTheme, .blue)
-        preferences.borderTheme = .purple
-        XCTAssertEqual(controller.debugAppliedBorderTheme, .purple)
-    }
-
     func testExplicitSummonMovesRestoredPanelFromAToBThroughController() throws {
         let displayB = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
         let restoredFrameOnA = NSRect(x: 200, y: 28, width: 688, height: 844)
