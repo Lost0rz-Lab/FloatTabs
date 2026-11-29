@@ -114,6 +114,23 @@ final class TabStore {
         orderedBookmarks.filter { $0.folderID == folderID }
     }
 
+    func effectiveBorderAppearance(
+        globalTheme: PanelBorderTheme,
+        globalCustomColor: NSColor
+    ) -> (theme: PanelBorderTheme, customColor: NSColor) {
+        let activeOption = activeGroupOption
+        guard let overrideTheme = activeOption.borderTheme else {
+            return (globalTheme, globalCustomColor)
+        }
+        if overrideTheme == .custom {
+            return (
+                .custom,
+                activeOption.resolvedCustomColor ?? globalCustomColor
+            )
+        }
+        return (overrideTheme, globalCustomColor)
+    }
+
     var activeProfile: WebAppProfile? {
         guard let activeTabID else { return nil }
         return profiles.first(where: { $0.id == activeTabID })
@@ -926,8 +943,14 @@ final class TabStore {
         borderTheme: PanelBorderTheme? = nil,
         customBorderColorHex: String? = nil,
         selectImmediately: Bool = true,
+        movingSlotID: UUID? = nil,
         now: Date = Date()
     ) -> WebAppGroup? {
+        // Validate before making any changes, including when the tab was
+        // removed while the group creation sheet was open.
+        if let movingSlotID, !profiles.contains(where: { $0.id == movingSlotID }) {
+            return nil
+        }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isGroupNameAvailable(trimmed, excludingGroupID: nil, treatDefaultExclusion: false) else {
             return nil
@@ -945,13 +968,16 @@ final class TabStore {
         guard persistConfigurationMutation({
             groups.append(group)
             normalizeGroupsInPlace()
+            if let movingSlotID {
+                moveSlotToGroupInPlace(slotID: movingSlotID, groupID: group.id)
+            }
             if selectImmediately {
                 if let currentActiveTabID = activeTabID,
                    profiles.first(where: { $0.id == currentActiveTabID })?.groupID == activeGroupID {
                     lastActiveTabIDByGroup[activeGroupID] = currentActiveTabID
                 }
                 activeGroupID = group.id
-                activeTabID = nil
+                activeTabID = movingSlotID
             }
             return true
         }) else {
@@ -1036,28 +1062,32 @@ final class TabStore {
         if let groupID, !groups.contains(where: { $0.id == groupID }) {
             return false
         }
-        let previousGroupID = profiles[slotIndex].groupID
-        guard previousGroupID != groupID else { return true }
+        guard profiles[slotIndex].groupID != groupID else { return true }
+        return persistConfigurationMutation {
+            moveSlotToGroupInPlace(slotID: slotID, groupID: groupID)
+            return true
+        }
+    }
 
+    /// Caller validates identities and owns the configuration transaction.
+    private func moveSlotToGroupInPlace(slotID: UUID, groupID: UUID?) {
+        guard let slotIndex = profiles.firstIndex(where: { $0.id == slotID }) else { return }
+        let previousGroupID = profiles[slotIndex].groupID
         let activeGroupBeforeMove = activeGroupProfiles
         let removedIndexInActiveGroup = activeGroupBeforeMove.firstIndex(where: { $0.id == slotID }) ?? 0
-
-        return persistConfigurationMutation {
-            profiles[slotIndex].groupID = groupID
-            lastActiveTabIDByGroup[groupID] = slotID
-            if activeTabID == slotID, previousGroupID == activeGroupID {
-                let remaining = activeGroupProfiles
-                if let next = remaining.isEmpty
-                    ? nil
-                    : remaining[min(removedIndexInActiveGroup, remaining.count - 1)].id {
-                    activeTabID = next
-                    lastActiveTabIDByGroup[activeGroupID] = next
-                } else {
-                    activeTabID = nil
-                    lastActiveTabIDByGroup[activeGroupID] = nil
-                }
+        profiles[slotIndex].groupID = groupID
+        lastActiveTabIDByGroup[groupID] = slotID
+        if activeTabID == slotID, previousGroupID == activeGroupID {
+            let remaining = activeGroupProfiles
+            if let next = remaining.isEmpty
+                ? nil
+                : remaining[min(removedIndexInActiveGroup, remaining.count - 1)].id {
+                activeTabID = next
+                lastActiveTabIDByGroup[activeGroupID] = next
+            } else {
+                activeTabID = nil
+                lastActiveTabIDByGroup[activeGroupID] = nil
             }
-            return true
         }
     }
 

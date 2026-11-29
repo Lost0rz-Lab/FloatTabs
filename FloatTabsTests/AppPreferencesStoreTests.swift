@@ -354,6 +354,56 @@ final class AppPreferencesStoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(SimpleViewportPreset.matching(second.fixedViewportSize))
     }
 
+    func testSavedCustomViewportPersistsIndependentlyOfFixedSize() {
+        let store = AppPreferencesStore(defaults: defaults)
+        let shared = ViewportFraction(width: 0.43, height: 0.77)
+        XCTAssertNil(store.savedCustomViewportFraction)
+        store.savedCustomViewportFraction = shared
+        store.fixedViewportFraction = ViewportFraction(width: 0.6, height: 0.8)
+        store.fixedViewportSize = SimpleViewportPreset.wide.size!
+        let restored = AppPreferencesStore(defaults: defaults)
+        XCTAssertEqual(restored.savedCustomViewportFraction, shared)
+        XCTAssertEqual(restored.fixedViewportPreset, .wide)
+        restored.savedCustomViewportFraction = nil
+        XCTAssertNil(AppPreferencesStore(defaults: defaults).savedCustomViewportFraction)
+    }
+
+    func testRestoreWindowSizingPublishesOneCompleteState() {
+        let store = AppPreferencesStore(defaults: defaults)
+        final class Counter: @unchecked Sendable {
+            var mode = 0
+            var fixed = 0
+        }
+        let count = Counter()
+        let modeObserver = NotificationCenter.default.addObserver(
+            forName: .floatTabsWindowSizeModeDidChange, object: store, queue: nil
+        ) { _ in count.mode += 1 }
+        let fixedObserver = NotificationCenter.default.addObserver(
+            forName: .floatTabsFixedWindowSizeDidChange, object: store, queue: nil
+        ) { _ in count.fixed += 1 }
+        defer {
+            NotificationCenter.default.removeObserver(modeObserver)
+            NotificationCenter.default.removeObserver(fixedObserver)
+        }
+        let custom = ViewportFraction(width: 0.4, height: 0.8)
+        let fixed = ViewportFraction(width: 0.6, height: 0.7)
+        store.restoreWindowSizing(followPreferredSize: false, fixedSize: CGSize(width: 777, height: 666),
+                                  fixedFraction: fixed, savedCustom: custom, fixedPreset: .custom)
+        XCTAssertEqual(count.mode, 1)
+        XCTAssertEqual(count.fixed, 0)
+        XCTAssertEqual(store.windowSizeMode, .fixed)
+        XCTAssertEqual(store.fixedViewportFraction, fixed)
+        XCTAssertEqual(store.savedCustomViewportFraction, custom)
+        store.setFixedViewport(size: SimpleViewportPreset.wide.size!, fraction: nil)
+        XCTAssertEqual(store.fixedViewportPreset, .custom, "Manual dimensions are not a named preset")
+        XCTAssertEqual(count.fixed, 1)
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).fixedViewportPreset, .custom)
+        store.fixedViewportSize = SimpleViewportPreset.wide.size!
+        XCTAssertEqual(store.fixedViewportPreset, .wide)
+        XCTAssertEqual(count.fixed, 2)
+        XCTAssertEqual(store.savedCustomViewportFraction, custom)
+    }
+
     func testFixedCustomFractionPersistsAndPresetSelectionClearsIt() {
         let store = AppPreferencesStore(defaults: defaults)
         store.fixedViewportFraction = ViewportFraction(width: 0.4, height: 0.8)

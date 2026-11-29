@@ -47,6 +47,8 @@ final class FloatTabsBackupServiceTests: XCTestCase {
                 borderTheme: .green,
                 customBorderColorHex: "#123456FF",
                 fixedViewportFraction: ViewportFraction(width: 0.42, height: 0.83),
+                fixedViewportPreset: .custom,
+                savedCustomViewportFraction: ViewportFraction(width: 0.55, height: 0.72),
                 isTabRailCollapsed: true,
                 menuBarDisplayMode: .iconOnly,
                 attentionSoundEnabled: false,
@@ -80,6 +82,8 @@ final class FloatTabsBackupServiceTests: XCTestCase {
         XCTAssertEqual(decoded.globalPreferences.borderTheme, .green)
         XCTAssertEqual(decoded.globalPreferences.customBorderColorHex, "#123456FF")
         XCTAssertEqual(decoded.globalPreferences.fixedViewportFraction, ViewportFraction(width: 0.42, height: 0.83))
+        XCTAssertEqual(decoded.globalPreferences.fixedViewportPreset, .custom)
+        XCTAssertEqual(decoded.globalPreferences.savedCustomViewportFraction, ViewportFraction(width: 0.55, height: 0.72))
         XCTAssertEqual(decoded.globalPreferences.isTabRailCollapsed, true)
         XCTAssertEqual(decoded.globalPreferences.menuBarDisplayMode, .iconOnly)
         XCTAssertEqual(decoded.globalPreferences.attentionSoundEnabled, false)

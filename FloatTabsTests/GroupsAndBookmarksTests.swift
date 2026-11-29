@@ -6,6 +6,8 @@ import XCTest
 final class GroupsAndBookmarksTests: XCTestCase {
     private final class MemoryProfileRepository: ProfileRepositoryProtocol {
         var state: StoredWebAppState
+        var failSave = false
+        var saveCount = 0
 
         init(state: StoredWebAppState = .empty) {
             self.state = state
@@ -16,6 +18,8 @@ final class GroupsAndBookmarksTests: XCTestCase {
         }
 
         func save(_ state: StoredWebAppState) throws {
+            if failSave { throw CocoaError(.fileWriteUnknown) }
+            saveCount += 1
             self.state = state
         }
     }
@@ -193,7 +197,7 @@ final class GroupsAndBookmarksTests: XCTestCase {
         }
     }
 
-    func testTabGroupsScopeTabsSwitchPerGroupAccentAndPreserveTabsOnDelete() throws {
+    func testTabGroupsScopeTabsSwitchPerGroupBorderAndPreserveTabsOnDelete() throws {
         let repo = MemoryProfileRepository()
         let store = TabStore(repository: repo)
 
@@ -224,11 +228,19 @@ final class GroupsAndBookmarksTests: XCTestCase {
         XCTAssertEqual(store.slotByKeyboardIndex(1)?.id, tabB1.id)
         XCTAssertNil(store.slotByKeyboardIndex(2))
 
-        // Per-group accent remains stored independently of the global frame.
-        XCTAssertEqual(store.activeGroupOption.borderTheme, .green)
+        // Per-group border switches immediately on Group change.
+        let greenBorder = store.effectiveBorderAppearance(
+            globalTheme: .blue,
+            globalCustomColor: .systemBlue
+        )
+        XCTAssertEqual(greenBorder.theme, .green)
 
         XCTAssertTrue(store.selectGroup(id: nil))
-        XCTAssertEqual(store.activeGroupOption.borderTheme, .rainbow)
+        let rainbowBorder = store.effectiveBorderAppearance(
+            globalTheme: .blue,
+            globalCustomColor: .systemBlue
+        )
+        XCTAssertEqual(rainbowBorder.theme, .rainbow)
         XCTAssertEqual(store.activeTabID, tabA2.id)
         XCTAssertEqual(store.activeGroupProfiles.map(\.id), [tabA1.id, tabA2.id])
         XCTAssertEqual(store.slotByKeyboardIndex(1)?.id, tabA1.id)
@@ -292,7 +304,8 @@ final class GroupsAndBookmarksTests: XCTestCase {
 
     func testTabContextMenuIncludesMoveToGroupSubmenuWhenMultipleGroupsExist() throws {
         let groupB = UUID()
-        let tab = ExternalWebAppTabView(slotID: UUID())
+        let slotID = UUID()
+        let tab = ExternalWebAppTabView(slotID: slotID)
         tab.update(
             profile: WebAppProfile(
                 groupID: nil,
@@ -324,13 +337,86 @@ final class GroupsAndBookmarksTests: XCTestCase {
             ),
         ])
 
+        var movedTo: UUID?
+        var movedSlot: UUID?
+        var createdFor: UUID?
+        tab.onMoveToGroup = { slotID, groupID in
+            movedSlot = slotID
+            movedTo = groupID
+        }
+        tab.onCreateGroupForSlot = { createdFor = $0 }
         let menu = tab.makeContextMenu()
         let moveItem = try XCTUnwrap(menu.item(withTitle: "Move to Group"))
         let submenu = try XCTUnwrap(moveItem.submenu)
-        XCTAssertEqual(submenu.items.map(\.title), ["Default", "Media"])
+        XCTAssertEqual(submenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "Media", "New Group & Move…"])
         XCTAssertEqual(submenu.item(withTitle: "Default")?.state, .on)
+        XCTAssertEqual(submenu.item(withTitle: "Default")?.isEnabled, false)
         XCTAssertEqual(submenu.item(withTitle: "Media")?.state, .off)
+        let media = try XCTUnwrap(submenu.item(withTitle: "Media"))
+        submenu.performActionForItem(at: submenu.index(of: media))
+        XCTAssertEqual(movedTo, groupB)
+        let create = try XCTUnwrap(submenu.item(withTitle: "New Group & Move…"))
+        XCTAssertTrue(create.isEnabled)
+        submenu.performActionForItem(at: submenu.index(of: create))
+        XCTAssertEqual(movedSlot, slotID)
+        XCTAssertEqual(createdFor, slotID)
         XCTAssertNotNil(menu.item(withTitle: "Save to Bookmarks…"))
+        tab.setGroupMenuSnapshot(options: [
+            WebAppGroupMenuOption(id: nil, name: "Default", borderTheme: nil,
+                customBorderColorHex: nil, isDefault: true, isActive: true, slotCount: 1)
+        ])
+        let defaultOnly = try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Move to Group")?.submenu)
+        XCTAssertEqual(defaultOnly.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "New Group & Move…"])
+        let firstGroup = try XCTUnwrap(defaultOnly.item(withTitle: "New Group & Move…"))
+        XCTAssertTrue(firstGroup.isEnabled)
+        createdFor = nil
+        defaultOnly.performActionForItem(at: defaultOnly.index(of: firstGroup))
+        XCTAssertEqual(createdFor, slotID)
+        tab.setGroupMenuSnapshot(options: [])
+        let onlyCreate = try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Move to Group")?.submenu)
+        XCTAssertEqual(onlyCreate.items.map(\.title), ["New Group & Move…"])
+    }
+
+    func testCreateGroupAndMoveTabPersistsAtomicallyAndKeepsSourceSelection() throws {
+        let repo = MemoryProfileRepository()
+        let store = TabStore(repository: repo)
+        let remaining = try XCTUnwrap(store.add(name: "Keep", homeURL: URL(string: "https://keep.example.com")!))
+        let moving = try XCTUnwrap(store.add(name: "Move", homeURL: URL(string: "https://move.example.com")!))
+        XCTAssertEqual(store.activeTabID, moving.id)
+        let before = repo.saveCount
+        let group = try XCTUnwrap(store.createGroup(name: "New", selectImmediately: false, movingSlotID: moving.id))
+        XCTAssertEqual(repo.saveCount, before + 1)
+        XCTAssertNil(store.activeGroupID)
+        XCTAssertEqual(store.activeTabID, remaining.id)
+        XCTAssertEqual(store.activeGroupProfiles.map(\.id), [remaining.id])
+        XCTAssertTrue(store.selectGroup(id: group.id))
+        XCTAssertEqual(store.activeTabID, moving.id)
+        XCTAssertEqual(store.activeProfile?.renderingProfile, moving.renderingProfile)
+        let restored = TabStore(repository: repo)
+        XCTAssertEqual(restored.groups.map(\.id), [group.id])
+        XCTAssertEqual(restored.profiles.first { $0.id == moving.id }?.groupID, group.id)
+        XCTAssertTrue(restored.moveSlotToGroup(slotID: moving.id, groupID: nil))
+        XCTAssertNil(restored.profiles.first { $0.id == moving.id }?.groupID)
+    }
+
+    func testCreateGroupAndMoveFailureLeavesNoEmptyGroupOrMovedTab() throws {
+        let repo = MemoryProfileRepository()
+        let store = TabStore(repository: repo)
+        let moving = try XCTUnwrap(store.add(name: "Move", homeURL: URL(string: "https://move.example.com")!))
+        let before = repo.saveCount
+        XCTAssertNil(store.createGroup(name: "Missing", selectImmediately: false, movingSlotID: UUID()))
+        XCTAssertNil(store.createGroup(name: " ", selectImmediately: false, movingSlotID: moving.id))
+        XCTAssertNil(store.createGroup(name: store.defaultGroupPresentation.name, selectImmediately: false, movingSlotID: moving.id))
+        repo.failSave = true
+        XCTAssertNil(store.createGroup(name: "Failure", selectImmediately: false, movingSlotID: moving.id))
+        XCTAssertEqual(repo.saveCount, before)
+        XCTAssertTrue(store.groups.isEmpty)
+        XCTAssertNil(store.activeGroupID)
+        XCTAssertEqual(store.activeTabID, moving.id)
+        XCTAssertEqual(store.activeGroupProfiles.map(\.id), [moving.id])
+        let restored = TabStore(repository: repo)
+        XCTAssertTrue(restored.groups.isEmpty)
+        XCTAssertNil(restored.profiles.first?.groupID)
     }
 
     func testNestedBookmarkFoldersCyclePreventionAndPromotionOnDelete() throws {
@@ -459,7 +545,7 @@ final class GroupsAndBookmarksTests: XCTestCase {
         XCTAssertEqual(selected?.id, bookmark.id)
     }
 
-    func testGroupControlDisplaysIndependentColorStripeAndUnreadBadge() {
+    func testGroupControlDisplaysColorStripeUnreadBadgeAndGlobalBorderTheme() {
         let groupBID = UUID()
         let defaultOption = WebAppGroupMenuOption(
             id: nil,
@@ -494,8 +580,7 @@ final class GroupsAndBookmarksTests: XCTestCase {
             globalCustomBorderColor: .systemOrange
         )
 
-        XCTAssertEqual(defaultControl.effectiveAccentThemeForTesting, .rainbow)
-        XCTAssertEqual(activeControl.effectiveAccentThemeForTesting, .green)
+        XCTAssertEqual(defaultControl.effectiveAccentThemeForTesting, .orange)
         XCTAssertTrue(defaultControl.hasVisibleUnreadIndicator)
         XCTAssertFalse(activeControl.hasVisibleUnreadIndicator)
         XCTAssertGreaterThan(activeControl.preferredWidth, defaultControl.preferredWidth)

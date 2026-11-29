@@ -944,6 +944,8 @@ final class ExternalControlZoneView: NSView {
     var onRemove: ((UUID) -> Void)?
     var onSetWebsiteMode: ((UUID, WebsiteMode) -> Void)?
     var onSetWindowSize: ((UUID, SimpleViewportPreset) -> Void)?
+    var onSaveCurrentWindowSize: ((UUID) -> Void)?
+    var savedCustomViewportProvider: (() -> ViewportFraction?)?
     var onSetZoom: ((UUID, CGFloat) -> Void)?
     var onSetResidency: ((UUID, SlotResidencyPolicy) -> Void)? // legacy command/test seam
     var onSetRuntimeRetention: ((UUID, SlotRuntimeRetentionPreference) -> Void)?
@@ -953,6 +955,7 @@ final class ExternalControlZoneView: NSView {
     var onManageBrowserProfiles: (() -> Void)?
     var onSaveToBookmarks: ((UUID) -> Void)?
     var onMoveSlotToGroup: ((UUID, UUID?) -> Void)?
+    var onCreateGroupForSlot: ((UUID) -> Void)?
     var onSelectGroup: ((UUID?) -> Void)?
     var onCreateGroup: (() -> Void)?
     var onEditGroup: ((UUID?) -> Void)?
@@ -1492,6 +1495,9 @@ final class ExternalControlZoneView: NSView {
         view.onMoveToGroup = { [weak self] slotID, groupID in
             self?.onMoveSlotToGroup?(slotID, groupID)
         }
+        view.onCreateGroupForSlot = { [weak self] slotID in
+            self?.onCreateGroupForSlot?(slotID)
+        }
         view.onEdit = { [weak self] slotID in self?.onEdit?(slotID) }
         view.onRemove = { [weak self] slotID in self?.onRemove?(slotID) }
         view.onSetWebsiteMode = { [weak self] slotID, mode in
@@ -1499,6 +1505,12 @@ final class ExternalControlZoneView: NSView {
         }
         view.onSetWindowSize = { [weak self] slotID, preset in
             self?.onSetWindowSize?(slotID, preset)
+        }
+        view.onSaveCurrentWindowSize = { [weak self] slotID in
+            self?.onSaveCurrentWindowSize?(slotID)
+        }
+        view.savedCustomViewportProvider = { [weak self] in
+            self?.savedCustomViewportProvider?()
         }
         view.onSetZoom = { [weak self] slotID, zoom in
             self?.onSetZoom?(slotID, zoom)
@@ -5324,6 +5336,8 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     var onRemove: ((UUID) -> Void)?
     var onSetWebsiteMode: ((UUID, WebsiteMode) -> Void)?
     var onSetWindowSize: ((UUID, SimpleViewportPreset) -> Void)?
+    var onSaveCurrentWindowSize: ((UUID) -> Void)?
+    var savedCustomViewportProvider: (() -> ViewportFraction?)?
     var onSetZoom: ((UUID, CGFloat) -> Void)?
     var onSetResidency: ((UUID, SlotResidencyPolicy) -> Void)? // legacy command/test seam
     var onSetRuntimeRetention: ((UUID, SlotRuntimeRetentionPreference) -> Void)?
@@ -5333,6 +5347,7 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     var onManageBrowserProfiles: (() -> Void)?
     var onSaveToBookmarks: ((UUID) -> Void)?
     var onMoveToGroup: ((UUID, UUID?) -> Void)?
+    var onCreateGroupForSlot: ((UUID) -> Void)?
     var onPointerMoved: ((NSEvent) -> Void)?
     var onDragChanged: ((UUID, NSEvent) -> Void)?
     var onDragEnded: ((UUID) -> Void)?
@@ -5760,26 +5775,41 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
             item.target = self
             item.representedObject = preset.rawValue
             item.state = preset == renderingProfile.sizePreset.presentationPreset ? .on : .off
+            item.isEnabled = windowSizeEditingEnabled
             windowSizeMenu.addItem(item)
         }
-        let customTitle: String
-        if renderingProfile.sizePreset == .custom {
-            let size = renderingProfile.customViewportFraction.map { "\(Int(($0.width * 100).rounded()))% × \(Int(($0.height * 100).rounded()))%" } ?? "\(Int(renderingProfile.viewportWidth)) × \(Int(renderingProfile.viewportHeight)) pt"
-            customTitle = L10n.tr("Custom  \(size)…", "自定义  \(size)…")
-        } else {
-            customTitle = L10n.tr("Custom…", "自定义…")
-        }
-        let custom = NSMenuItem(title: customTitle, action: #selector(editFromMenu(_:)), keyEquivalent: "")
+        let saved = savedCustomViewportProvider?()
+        let custom = NSMenuItem(title: L10n.tr("Custom", "自定义"), action: #selector(setWindowSizeFromMenu(_:)), keyEquivalent: "")
         custom.target = self
-        custom.state = renderingProfile.sizePreset == .custom ? .on : .off
+        custom.representedObject = SimpleViewportPreset.custom.rawValue
+        custom.isEnabled = windowSizeEditingEnabled && saved != nil
+        custom.state = renderingProfile.sizePreset == .custom
+            && renderingProfile.devicePresetID == nil
+            && saved != nil
+            && renderingProfile.customViewportFraction == saved ? .on : .off
+        if let saved {
+            custom.toolTip = "\(Int((saved.width * 100).rounded()))% × \(Int((saved.height * 100).rounded()))%"
+        } else {
+            custom.toolTip = L10n.tr("Save a current window size first.", "请先保存当前窗口尺寸。")
+        }
         windowSizeMenu.addItem(custom)
+        windowSizeMenu.addItem(.separator())
+        let save = NSMenuItem(
+            title: L10n.tr("Save Current Size as Custom", "保存当前尺寸为自定义"),
+            action: #selector(saveCurrentWindowSizeFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        save.target = self
+        save.isEnabled = windowSizeEditingEnabled && isActive
+        windowSizeMenu.addItem(save)
+        windowSizeMenu.autoenablesItems = false
         windowSize.submenu = windowSizeMenu
         windowSize.isEnabled = windowSizeEditingEnabled
         windowSize.toolTip = windowSizeEditingEnabled
             ? nil
             : L10n.tr(
-                "Window size is fixed globally in Settings → General.",
-                "已在“设置 → 通用”中开启全局固定窗口尺寸。"
+                "Per-tab sizing is unavailable in Fixed mode or during fullscreen.",
+                "固定尺寸模式或全屏期间不可调整单个标签页尺寸。"
             )
         menu.addItem(windowSize)
 
@@ -5875,23 +5905,31 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
         profile.submenu = profileMenu
         menu.addItem(profile)
 
-        if groupMenuOptions.count > 1 {
-            let moveGroup = NSMenuItem(title: L10n.tr("Move to Group", "移动到分组"), action: nil, keyEquivalent: "")
-            let moveGroupMenu = NSMenu(title: L10n.tr("Move to Group", "移动到分组"))
-            for option in groupMenuOptions {
-                let item = NSMenuItem(
-                    title: L10n.defaultDisplayName(option.name),
-                    action: #selector(moveToGroupFromMenu(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = option.id?.uuidString ?? NSNull()
-                item.state = option.id == groupID ? .on : .off
-                moveGroupMenu.addItem(item)
-            }
-            moveGroup.submenu = moveGroupMenu
-            menu.addItem(moveGroup)
+        let moveGroup = NSMenuItem(title: L10n.tr("Move to Group", "移动到分组"), action: nil, keyEquivalent: "")
+        let moveGroupMenu = NSMenu(title: L10n.tr("Move to Group", "移动到分组"))
+        moveGroupMenu.autoenablesItems = false
+        for option in groupMenuOptions {
+            let item = NSMenuItem(
+                title: L10n.defaultDisplayName(option.name),
+                action: #selector(moveToGroupFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = option.id?.uuidString ?? NSNull()
+            item.state = option.id == groupID ? .on : .off
+            item.isEnabled = option.id != groupID
+            moveGroupMenu.addItem(item)
         }
+        if !groupMenuOptions.isEmpty { moveGroupMenu.addItem(.separator()) }
+        let createGroup = NSMenuItem(
+            title: L10n.tr("New Group & Move…", "新建分组并移动…"),
+            action: #selector(createGroupForSlotFromMenu(_:)), keyEquivalent: ""
+        )
+        createGroup.target = self
+        createGroup.isEnabled = onCreateGroupForSlot != nil
+        moveGroupMenu.addItem(createGroup)
+        moveGroup.submenu = moveGroupMenu
+        menu.addItem(moveGroup)
 
         let runtimeRetention = NSMenuItem(
             title: L10n.tr("Runtime Retention", "运行时驻留"),
@@ -5941,8 +5979,15 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     @objc private func reloadFromMenu(_ sender: NSMenuItem) { onReload?(slotID) }
     @objc private func saveToBookmarksFromMenu(_ sender: NSMenuItem) { onSaveToBookmarks?(slotID) }
     @objc private func moveToGroupFromMenu(_ sender: NSMenuItem) {
-        let groupID = (sender.representedObject as? String).flatMap(UUID.init(uuidString:))
-        onMoveToGroup?(slotID, groupID)
+        if sender.representedObject is NSNull {
+            onMoveToGroup?(slotID, nil)
+        } else if let raw = sender.representedObject as? String, let groupID = UUID(uuidString: raw) {
+            onMoveToGroup?(slotID, groupID)
+        }
+    }
+
+    @objc private func createGroupForSlotFromMenu(_ sender: NSMenuItem) {
+        onCreateGroupForSlot?(slotID)
     }
 
     @objc private func setWebsiteModeFromMenu(_ sender: NSMenuItem) {
@@ -5954,8 +5999,14 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     @objc private func setWindowSizeFromMenu(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let preset = SimpleViewportPreset(rawValue: raw),
-              preset != .custom else { return }
+              windowSizeEditingEnabled,
+              preset != .custom || savedCustomViewportProvider?() != nil else { return }
         onSetWindowSize?(slotID, preset)
+    }
+
+    @objc private func saveCurrentWindowSizeFromMenu(_ sender: NSMenuItem) {
+        guard windowSizeEditingEnabled, isActive else { return }
+        onSaveCurrentWindowSize?(slotID)
     }
 
     @objc private func zoomInFromMenu(_ sender: NSMenuItem) {
@@ -6972,7 +7023,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
     }
 
     private var effectiveBorderTheme: PanelBorderTheme {
-        option.borderTheme ?? .rainbow
+        option.borderTheme ?? globalBorderTheme
     }
 
     private var effectiveAccentColor: NSColor {
@@ -6980,7 +7031,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         case .rainbow:
             return .systemPurple
         case .custom:
-            return option.resolvedCustomColor ?? .systemBlue
+            return option.resolvedCustomColor ?? globalCustomBorderColor
         default:
             return effectiveBorderTheme.solidColor ?? .systemBlue
         }
@@ -6996,7 +7047,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
             ? L10n.tr("1 tab", "1 个标签")
             : L10n.tr("\(option.slotCount) tabs", "\(option.slotCount) 个标签")
         let borderDesc = option.borderTheme?.displayName
-            ?? L10n.tr("Default group color", "默认分组颜色")
+            ?? L10n.tr("Global (\(globalBorderTheme.displayName))", "全局（\(globalBorderTheme.displayName)）")
         let unreadDesc: String
         if !option.isActive && option.unreadCount > 0 {
             unreadDesc = L10n.tr(" · \(option.unreadCount) unread", " · \(option.unreadCount) 条未读")
@@ -7122,7 +7173,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         menu.addItem(newGroup)
 
         let editGroup = NSMenuItem(
-            title: L10n.tr("Edit \"\(displayGroupName)\" & Color…", "编辑“\(displayGroupName)”与颜色…"),
+            title: L10n.tr("Edit \"\(displayGroupName)\" & Border…", "编辑“\(displayGroupName)”与边框…"),
             action: #selector(editGroupFromMenu(_:)),
             keyEquivalent: ""
         )
@@ -7159,7 +7210,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         }
 
         let editItem = NSMenuItem(
-            title: L10n.tr("Edit \"\(displayGroupName)\" & Color…", "编辑“\(displayGroupName)”与颜色…"),
+            title: L10n.tr("Edit \"\(displayGroupName)\" & Border…", "编辑“\(displayGroupName)”与边框…"),
             action: #selector(editGroupFromMenu(_:)),
             keyEquivalent: ""
         )

@@ -860,6 +860,8 @@ final class AppCoordinator {
                 fixedViewportWidth: Double(preferencesStore.fixedViewportSize.width),
                 fixedViewportHeight: Double(preferencesStore.fixedViewportSize.height),
                 fixedViewportFraction: preferencesStore.fixedViewportFraction,
+                fixedViewportPreset: preferencesStore.hasStoredFixedViewportSize ? preferencesStore.fixedViewportPreset : nil,
+                savedCustomViewportFraction: preferencesStore.savedCustomViewportFraction,
                 isTabRailCollapsed: preferencesStore.isTabRailCollapsed,
                 menuBarDisplayMode: preferencesStore.menuBarDisplayMode,
                 attentionStyle: preferencesStore.attentionStyle,
@@ -888,11 +890,10 @@ final class AppCoordinator {
 
     private func applyBackupDocument(_ imported: FloatTabsBackupDocument) throws {
         try profileRepository?.allowBookmarksReplacementAfterBackupRestore()
-        guard panelController.restoreStoredWebAppState(imported.webAppState) else {
+        guard panelController.restoreStoredWebAppState(imported.webAppState, deferWindowSizing: true) else {
             throw FloatTabsBackupError.restoreFailed
         }
 
-        preferencesStore.followPreferredSize = imported.globalPreferences.followPreferredSize
         preferencesStore.appearanceMode = imported.globalPreferences.appearanceMode
         if let appLanguage = imported.globalPreferences.appLanguage {
             preferencesStore.appLanguage = appLanguage
@@ -913,11 +914,20 @@ final class AppCoordinator {
             imported.globalPreferences,
             to: preferencesStore
         )
+        let fixedSize: CGSize?
         if let width = imported.globalPreferences.fixedViewportWidth,
            let height = imported.globalPreferences.fixedViewportHeight {
-            preferencesStore.fixedViewportSize = CGSize(width: width, height: height)
+            fixedSize = CGSize(width: width, height: height)
+        } else {
+            fixedSize = nil
         }
-        preferencesStore.fixedViewportFraction = imported.globalPreferences.fixedViewportFraction
+        preferencesStore.restoreWindowSizing(
+            followPreferredSize: imported.globalPreferences.followPreferredSize,
+            fixedSize: fixedSize,
+            fixedFraction: imported.globalPreferences.fixedViewportFraction,
+            savedCustom: imported.globalPreferences.savedCustomViewportFraction,
+            fixedPreset: imported.globalPreferences.fixedViewportPreset
+        )
         if let isTabRailCollapsed = imported.globalPreferences.isTabRailCollapsed {
             preferencesStore.isTabRailCollapsed = isTabRailCollapsed
             panelController.applyRestoredRailCollapse(isTabRailCollapsed)

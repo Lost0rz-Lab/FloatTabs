@@ -135,6 +135,8 @@ final class AppPreferencesStore {
     static let fixedViewportWidthKey = "FloatTabs.fixedViewportWidth"
     static let fixedViewportHeightKey = "FloatTabs.fixedViewportHeight"
     static let fixedViewportFractionKey = "FloatTabs.fixedViewportFraction"
+    static let fixedViewportPresetKey = "FloatTabs.fixedViewportPreset"
+    static let savedCustomViewportFractionKey = "FloatTabs.savedCustomViewportFraction"
     static let menuBarDisplayModeKey = "FloatTabs.menuBarDisplayMode"
     static let attentionSoundEnabledKey = "FloatTabs.attentionSoundEnabled"
     static let attentionSoundNameKey = "FloatTabs.attentionSoundName"
@@ -281,6 +283,21 @@ final class AppPreferencesStore {
         set { followPreferredSize = newValue == .perWebApp }
     }
 
+    /// Explicitly saved reusable preset. Independent of each app and Fixed mode.
+    var savedCustomViewportFraction: ViewportFraction? {
+        get {
+            guard let data = defaults.data(forKey: Self.savedCustomViewportFractionKey) else { return nil }
+            return try? JSONDecoder().decode(ViewportFraction.self, from: data)
+        }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Self.savedCustomViewportFractionKey)
+            } else {
+                defaults.removeObject(forKey: Self.savedCustomViewportFractionKey)
+            }
+        }
+    }
+
     /// The shared viewport used only while Fixed mode is active. It never
     /// replaces or normalizes any Web App's own renderingProfile viewport.
     var fixedViewportFraction: ViewportFraction? {
@@ -291,8 +308,10 @@ final class AppPreferencesStore {
         set {
             if let newValue, let data = try? JSONEncoder().encode(newValue) {
                 defaults.set(data, forKey: Self.fixedViewportFractionKey)
+                defaults.set(SimpleViewportPreset.custom.rawValue, forKey: Self.fixedViewportPresetKey)
             } else {
                 defaults.removeObject(forKey: Self.fixedViewportFractionKey)
+                defaults.removeObject(forKey: Self.fixedViewportPresetKey)
             }
             NotificationCenter.default.post(name: .floatTabsFixedWindowSizeDidChange, object: self)
         }
@@ -300,6 +319,10 @@ final class AppPreferencesStore {
 
     var fixedViewportPreset: SimpleViewportPreset {
         if fixedViewportFraction != nil { return .custom }
+        if let raw = defaults.string(forKey: Self.fixedViewportPresetKey),
+           let preset = SimpleViewportPreset(rawValue: raw) {
+            return preset.presentationPreset
+        }
         return (SimpleViewportPreset.matching(fixedViewportSize) ?? .custom).presentationPreset
     }
 
@@ -319,8 +342,11 @@ final class AppPreferencesStore {
             let normalized = Self.normalizedFixedViewportSize(newValue)
             let current = fixedViewportSize
             let hadFraction = fixedViewportFraction != nil
+            let preset = (SimpleViewportPreset.matching(normalized) ?? .custom).presentationPreset
+            let changedPreset = fixedViewportPreset != preset
             defaults.removeObject(forKey: Self.fixedViewportFractionKey)
-            guard hadFraction || !hasStoredFixedViewportSize
+            defaults.set(preset.rawValue, forKey: Self.fixedViewportPresetKey)
+            guard hadFraction || changedPreset || !hasStoredFixedViewportSize
                     || abs(current.width - normalized.width) > 0.001
                     || abs(current.height - normalized.height) > 0.001 else {
                 return
@@ -332,6 +358,48 @@ final class AppPreferencesStore {
                 object: self
             )
         }
+    }
+
+    /// Commit the fixed size pair together; observers never see half a resize.
+    func setFixedViewport(size: CGSize, fraction: ViewportFraction?) {
+        let normalized = Self.normalizedFixedViewportSize(size)
+        defaults.set(SimpleViewportPreset.custom.rawValue, forKey: Self.fixedViewportPresetKey)
+        defaults.set(Double(normalized.width), forKey: Self.fixedViewportWidthKey)
+        defaults.set(Double(normalized.height), forKey: Self.fixedViewportHeightKey)
+        if let fraction, let data = try? JSONEncoder().encode(fraction) {
+            defaults.set(data, forKey: Self.fixedViewportFractionKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportFractionKey)
+        }
+        NotificationCenter.default.post(name: .floatTabsFixedWindowSizeDidChange, object: self)
+    }
+
+    /// Restore the complete sizing configuration before notifying the controller.
+    func restoreWindowSizing(followPreferredSize: Bool, fixedSize: CGSize?,
+                             fixedFraction: ViewportFraction?, savedCustom: ViewportFraction?,
+                             fixedPreset: SimpleViewportPreset? = nil) {
+        defaults.set(followPreferredSize, forKey: Self.followPreferredSizeKey)
+        if let fixedSize {
+            let normalized = Self.normalizedFixedViewportSize(fixedSize)
+            defaults.set(Double(normalized.width), forKey: Self.fixedViewportWidthKey)
+            defaults.set(Double(normalized.height), forKey: Self.fixedViewportHeightKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportWidthKey)
+            defaults.removeObject(forKey: Self.fixedViewportHeightKey)
+        }
+        if let fixedFraction, let data = try? JSONEncoder().encode(fixedFraction) {
+            defaults.set(data, forKey: Self.fixedViewportFractionKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportFractionKey)
+        }
+        if let fixedPreset, fixedSize != nil || fixedFraction != nil {
+            defaults.set((fixedFraction != nil ? SimpleViewportPreset.custom : fixedPreset.presentationPreset).rawValue,
+                         forKey: Self.fixedViewportPresetKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportPresetKey)
+        }
+        savedCustomViewportFraction = savedCustom
+        NotificationCenter.default.post(name: .floatTabsWindowSizeModeDidChange, object: self)
     }
 
     var hasStoredFixedViewportSize: Bool {

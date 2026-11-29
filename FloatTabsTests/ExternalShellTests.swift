@@ -1120,7 +1120,7 @@ final class ExternalShellTests: XCTestCase {
             actionTitles,
             [
                 "Return to Home", "Reload", "Save to Bookmarks…",
-                "Website Mode", "Window Size", "Zoom", "Profile",
+                "Website Mode", "Window Size", "Zoom", "Profile", "Move to Group",
                 "Runtime Retention", "Background Media",
                 "Edit Web App…", "Remove Web App…",
             ]
@@ -1132,8 +1132,13 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(menu.item(withTitle: "Website Mode")?.submenu?.items.map(\.title), ["Desktop", "Mobile"])
         XCTAssertEqual(
             menu.item(withTitle: "Window Size")?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.title),
-            ["Portrait", "Landscape", "Large", "Custom…"]
+            ["Portrait", "Landscape", "Large", "Custom", "Save Current Size as Custom"]
         )
+        let groupMenu = try! XCTUnwrap(menu.item(withTitle: "Move to Group")?.submenu)
+        XCTAssertEqual(groupMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "New Group & Move…"])
+        XCTAssertEqual(groupMenu.item(withTitle: "Default")?.state, .on)
+        XCTAssertEqual(groupMenu.item(withTitle: "Default")?.isEnabled, false)
+        XCTAssertEqual(groupMenu.item(withTitle: "New Group & Move…")?.isEnabled, true)
         let zoomItems = try! XCTUnwrap(menu.item(withTitle: "Zoom")?.submenu?.items)
         XCTAssertEqual(zoomItems[0].title, "Zoom In")
         assertShortcut(zoomItems[0], matches: .zoomIn)
@@ -1158,6 +1163,144 @@ final class ExternalShellTests: XCTestCase {
             ["Default"]
         )
         XCTAssertFalse(actionTitles.contains("Rename…"))
+    }
+
+    func testReusableCustomSizeMenuUsesSharedValueAndSavesOnlyActiveTab() throws {
+        let (_, zone) = makeZoneHarness()
+        let active = makeProfile(order: 0, name: "First")
+        let other = makeProfile(order: 1, name: "Second")
+        var saved: ViewportFraction?
+        var applied: UUID?
+        zone.savedCustomViewportProvider = { saved }
+        zone.onSaveCurrentWindowSize = { _ in
+            saved = ViewportFraction(width: 0.4, height: 0.8)
+        }
+        zone.onSetWindowSize = { id, preset in
+            if preset == .custom { applied = id }
+        }
+        zone.apply(profiles: [active, other], activeTabID: active.id)
+        let first = try XCTUnwrap(zone.tabView(for: active.id))
+        let second = try XCTUnwrap(zone.tabView(for: other.id))
+        func sizeMenu(_ tab: ExternalWebAppTabView) throws -> NSMenu {
+            try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Window Size")?.submenu)
+        }
+        let initial = try sizeMenu(first)
+        XCTAssertFalse(try XCTUnwrap(initial.item(withTitle: "Custom")).isEnabled)
+        let save = try XCTUnwrap(initial.item(withTitle: "Save Current Size as Custom"))
+        XCTAssertTrue(save.isEnabled)
+        initial.performActionForItem(at: initial.index(of: save))
+        XCTAssertNotNil(saved)
+        let next = try sizeMenu(second)
+        XCTAssertFalse(try XCTUnwrap(next.item(withTitle: "Save Current Size as Custom")).isEnabled)
+        let custom = try XCTUnwrap(next.item(withTitle: "Custom"))
+        XCTAssertTrue(custom.isEnabled)
+        next.performActionForItem(at: next.index(of: custom))
+        XCTAssertEqual(applied, other.id)
+    }
+
+    func testSavedCustomSizeAppliesToAnotherTabWithoutResizingActiveWindow() throws {
+        let suite = "FloatTabsTests.SharedCustomSize.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferencesStore(defaults: defaults)
+        preferences.windowSizeMode = .perWebApp
+        let (store, _, controller, first) = try makePhase6Harness(
+            slotName: "SharedCustomFirst",
+            frameStore: PanelFrameStore(defaults: defaults),
+            preferencesStore: preferences
+        )
+        let other = try XCTUnwrap(store.add(name: "SharedCustomSecond",
+            homeURL: URL(string: "https://second.example.com")!))
+        XCTAssertTrue(store.select(id: first.id))
+        controller.debugTargetVisibleFrameOverride = NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        controller.showFloatTabs()
+        let frame = controller.debugPanelFrame
+        let beforeSave = try XCTUnwrap(store.activeProfile?.renderingProfile)
+        let menu = try XCTUnwrap(controller.debugWindowSizeMenu(for: first.id))
+        let save = try XCTUnwrap(menu.item(withTitle: "Save Current Size as Custom"))
+        menu.performActionForItem(at: menu.index(of: save))
+        let fraction = try XCTUnwrap(preferences.savedCustomViewportFraction)
+        XCTAssertEqual(store.activeProfile?.renderingProfile, beforeSave, "Saving must not change the current app's preset")
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).savedCustomViewportFraction, fraction)
+        let otherMenu = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
+        let custom = try XCTUnwrap(otherMenu.item(withTitle: "Custom"))
+        otherMenu.performActionForItem(at: otherMenu.index(of: custom))
+        XCTAssertEqual(store.activeTabID, first.id)
+        XCTAssertEqual(controller.debugPanelFrame, frame)
+        let updated = try XCTUnwrap(store.profiles.first(where: { $0.id == other.id }))
+        XCTAssertEqual(updated.renderingProfile.sizePreset, .custom)
+        XCTAssertEqual(updated.renderingProfile.customViewportFraction, fraction)
+        XCTAssertEqual(updated.groupID, other.groupID)
+        XCTAssertEqual(updated.renderingProfile.websiteMode, other.renderingProfile.websiteMode)
+        XCTAssertEqual(updated.renderingProfile.zoom, other.renderingProfile.zoom)
+        XCTAssertEqual(preferences.savedCustomViewportFraction, fraction)
+
+        // Overwrite the template, but an app that already copied the previous
+        // template must retain its own dimensions until explicitly reapplied.
+        let replacement = ViewportFraction(width: 0.65, height: 0.60)
+        preferences.savedCustomViewportFraction = replacement
+        XCTAssertTrue(store.select(id: other.id))
+        let expected = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
+            legacySize: updated.renderingProfile.viewportSize,
+            visibleFrame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
+        let actual = PanelMetrics.viewportSize(forPanelSize: controller.debugPanelFrame.size)
+        XCTAssertEqual(actual.width, expected.width, accuracy: 1)
+        XCTAssertEqual(actual.height, expected.height, accuracy: 1)
+        let displayB = NSRect(x: 1920, y: 0, width: 2560, height: 1440)
+        controller.hideFloatTabs()
+        controller.debugTargetVisibleFrameOverride = displayB
+        controller.showFloatTabs()
+        let moved = PanelMetrics.viewportSize(forPanelSize: controller.debugPanelFrame.size)
+        let expectedMoved = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
+            legacySize: updated.renderingProfile.viewportSize, visibleFrame: displayB)
+        XCTAssertEqual(moved.width, expectedMoved.width, accuracy: 1)
+        XCTAssertEqual(moved.height, expectedMoved.height, accuracy: 1)
+        let reapply = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
+        let currentCustom = try XCTUnwrap(reapply.item(withTitle: "Custom"))
+        reapply.performActionForItem(at: reapply.index(of: currentCustom))
+        XCTAssertEqual(store.activeProfile?.renderingProfile.customViewportFraction, replacement)
+        XCTAssertEqual(preferences.savedCustomViewportFraction, replacement)
+        controller.hideFloatTabs()
+    }
+
+    func testWindowPresetsRetainResidentWebViewAndSavedTemplate() throws {
+        let suite = "FloatTabsTests.WindowPresetRuntime.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferencesStore(defaults: defaults)
+        preferences.windowSizeMode = .perWebApp
+        let saved = ViewportFraction(width: 0.50, height: 0.70)
+        preferences.savedCustomViewportFraction = saved
+        let (store, pool, controller, profile) = try makePhase6Harness(
+            slotName: "WindowPresetRuntime",
+            frameStore: PanelFrameStore(defaults: defaults),
+            preferencesStore: preferences
+        )
+        let webView = try XCTUnwrap(pool.existingWebView(for: profile.id))
+        let identity = try XCTUnwrap(pool.runtimeDiagnosticIdentity(for: profile.id))
+        controller.handleSlotNavigationFinish(slotID: profile.id, runtimeIdentity: identity)
+        let display = NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        controller.debugTargetVisibleFrameOverride = display
+        controller.showFloatTabs()
+        for (title, preset) in [("Portrait", SimpleViewportPreset.small), ("Landscape", .wide),
+                                ("Large", .large), ("Custom", .custom)] {
+            let menu = try XCTUnwrap(controller.debugWindowSizeMenu(for: profile.id))
+            let item = try XCTUnwrap(menu.item(withTitle: title))
+            menu.performActionForItem(at: menu.index(of: item))
+            let rendering = try XCTUnwrap(store.activeProfile?.renderingProfile)
+            XCTAssertEqual(rendering.sizePreset, preset)
+            let viewport = ScreenPositioning.responsiveViewport(for: rendering, visibleFrame: display)
+            let actual = PanelMetrics.viewportSize(forPanelSize: controller.debugPanelFrame.size)
+            XCTAssertEqual(actual.width, viewport.width, accuracy: 1)
+            XCTAssertEqual(actual.height, viewport.height, accuracy: 1)
+            drainMainThreadTurns()
+            XCTAssertTrue(pool.existingWebView(for: profile.id) === webView)
+            XCTAssertEqual(pool.runtimeDiagnosticIdentity(for: profile.id), identity)
+            XCTAssertEqual(preferences.savedCustomViewportFraction, saved)
+            let refreshed = try XCTUnwrap(controller.debugWindowSizeMenu(for: profile.id))
+            XCTAssertEqual(refreshed.item(withTitle: title)?.state, .on)
+        }
+        controller.hideFloatTabs()
     }
 
     func testFixedWindowModeDisablesPerTabWindowSizeMenu() {
@@ -3802,21 +3945,6 @@ final class ExternalShellTests: XCTestCase {
             pool.existingWebView(for: profile.id),
             "a stale materialization turn must not run after dismissal"
         )
-    }
-
-    func testGroupSelectionCannotOverrideGlobalWindowBorder() throws {
-        let suite = "FloatTabsTests.BorderIsolation.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = AppPreferencesStore(defaults: defaults)
-        preferences.borderTheme = .blue
-        let (store, _, controller, _) = try makePhase6Harness(slotName: "BorderIsolation", preferencesStore: preferences)
-        XCTAssertTrue(store.updateGroup(id: nil, name: "Default", borderTheme: .green, customBorderColorHex: nil))
-        XCTAssertEqual(controller.debugAppliedBorderTheme, .blue)
-        _ = try XCTUnwrap(store.createGroup(name: "Media", borderTheme: .orange, selectImmediately: true))
-        XCTAssertEqual(controller.debugAppliedBorderTheme, .blue)
-        preferences.borderTheme = .purple
-        XCTAssertEqual(controller.debugAppliedBorderTheme, .purple)
     }
 
     func testExplicitSummonMovesRestoredPanelFromAToBThroughController() throws {

@@ -1245,6 +1245,7 @@ private final class AppearanceSettingsViewController: NSViewController {
 
         fixedSizeSection.setViews([
             Self.titleLabel(L10n.tr("Fixed Window Size", "固定窗口尺寸")),
+            Self.detailLabel(L10n.tr("Fixed custom size is independent of the reusable Tab preset.", "固定模式的自定义尺寸与标签页共享预设独立保存。")),
             Self.detailLabel(
                 L10n.tr(
                     "Shared size used by every Tab in Fixed mode.",

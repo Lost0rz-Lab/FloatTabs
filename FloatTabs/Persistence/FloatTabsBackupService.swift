@@ -14,6 +14,8 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
     let fixedViewportWidth: Double?
     let fixedViewportHeight: Double?
     let fixedViewportFraction: ViewportFraction?
+    let fixedViewportPreset: SimpleViewportPreset?
+    let savedCustomViewportFraction: ViewportFraction?
     let isTabRailCollapsed: Bool?
     let menuBarDisplayMode: MenuBarDisplayMode?
     let attentionStyle: TabAttentionStyle?
@@ -68,6 +70,8 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
         fixedViewportWidth: Double? = nil,
         fixedViewportHeight: Double? = nil,
         fixedViewportFraction: ViewportFraction? = nil,
+        fixedViewportPreset: SimpleViewportPreset? = nil,
+        savedCustomViewportFraction: ViewportFraction? = nil,
         isTabRailCollapsed: Bool? = nil,
         menuBarDisplayMode: MenuBarDisplayMode? = nil,
         attentionStyle: TabAttentionStyle? = nil,
@@ -85,6 +89,8 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
         self.fixedViewportWidth = fixedViewportWidth
         self.fixedViewportHeight = fixedViewportHeight
         self.fixedViewportFraction = fixedViewportFraction
+        self.fixedViewportPreset = fixedViewportPreset
+        self.savedCustomViewportFraction = savedCustomViewportFraction
         self.isTabRailCollapsed = isTabRailCollapsed
         self.menuBarDisplayMode = menuBarDisplayMode
         self.attentionStyle = attentionStyle

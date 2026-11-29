@@ -64,6 +64,25 @@ final class ScreenPositioningTests: XCTestCase {
         }
     }
 
+    func testResponsivePresetOrientationAndUsableBounds() {
+        XCTAssertEqual(WebRenderingProfile.canonicalDefault.settingSimplePreset(.large).orientation, .landscape)
+        XCTAssertEqual(WebRenderingProfile.canonicalDefault.settingSimplePreset(.wide).orientation, .landscape)
+        XCTAssertEqual(WebRenderingProfile.canonicalDefault.settingSimplePreset(.small).orientation, .portrait)
+        for frame in [NSRect(x: 0, y: 0, width: 800, height: 600),
+                      NSRect(x: 0, y: 0, width: 1080, height: 1920),
+                      NSRect(x: 0, y: 0, width: 3440, height: 1200)] {
+            for preset in SimpleViewportPreset.selectableCases {
+                let viewport = ScreenPositioning.responsiveViewport(preset: preset,
+                    custom: ViewportFraction(width: 1, height: 1), legacySize: .zero, visibleFrame: frame)
+                let panel = PanelMetrics.panelSize(forViewport: viewport)
+                XCTAssertLessThanOrEqual(panel.width, frame.width + 0.001)
+                XCTAssertLessThanOrEqual(panel.height, frame.height + 0.001)
+                XCTAssertGreaterThanOrEqual(viewport.width, PanelMetrics.minimumViewportSize.width)
+                XCTAssertGreaterThanOrEqual(viewport.height, PanelMetrics.minimumViewportSize.height)
+            }
+        }
+    }
+
     func testCustomFractionAndLegacySizes() {
         let frame = NSRect(x: 0, y: 0, width: 1600, height: 1000)
         let legacy = CGSize(width: 610, height: 720)
