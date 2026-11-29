@@ -3719,15 +3719,13 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func synchronizeGroupIndicators() {
         rootView.externalControlZoneView.setGroupsSnapshot(
             options: synchronizedGroupMenuOptions(),
-            activeGroupID: tabStore.activeGroupID,
-            globalBorderTheme: preferencesStore.borderTheme,
-            globalCustomBorderColor: preferencesStore.customBorderColor
+            activeGroupID: tabStore.activeGroupID
         )
     }
 
     private func synchronizeBorderTheme() {
-        // Group accent belongs to the group control only. The outer frame
-        // and rail controls always follow the global appearance preference.
+        // The window and active Tab outline use only the global preference.
+        // Group controls are neutral and receive no border appearance inputs.
         let theme = preferencesStore.borderTheme
         let customColor = preferencesStore.customBorderColor
         rootView.interactionBorderView.apply(theme: theme, customColor: customColor)
@@ -8138,31 +8136,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
 
         let initialName: String
-        let initialTheme: PanelBorderTheme?
-        let initialCustomHex: String?
         if isCreating {
             initialName = ""
-            initialTheme = .rainbow
-            initialCustomHex = nil
-        } else if let editingGroupID,
-                  let existing = tabStore.groups.first(where: { $0.id == editingGroupID }) {
+        } else if let editingGroupID {
+            guard let existing = tabStore.groups.first(where: { $0.id == editingGroupID }) else { return }
             initialName = existing.name
-            initialTheme = existing.borderTheme
-            initialCustomHex = existing.customBorderColorHex
         } else {
             initialName = tabStore.defaultGroupPresentation.name
-            initialTheme = tabStore.defaultGroupPresentation.borderTheme
-            initialCustomHex = tabStore.defaultGroupPresentation.customBorderColorHex
         }
-
-        let initialCustomColor = initialCustomHex
-            .flatMap(AppPreferencesStore.color(fromHex:))
-            ?? .systemBlue
 
         let alert = NSAlert()
         alert.messageText = isCreating
             ? L10n.tr("New Tab Group", "新建标签分组")
-            : L10n.tr("Edit Group & Color", "编辑分组与颜色")
+            : L10n.tr("Edit Group", "编辑分组")
         alert.addButton(
             withTitle: isCreating
                 ? L10n.tr("Create Group", "创建分组")
@@ -8173,23 +8159,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         let displayedInitialName = editingGroupID == nil && !isCreating
             ? L10n.defaultDisplayName(initialName)
             : initialName
-        let formHelper = GroupBorderEditorAccessoryHelper(
-            initialName: displayedInitialName,
-            initialTheme: initialTheme,
-            initialCustomColor: initialCustomColor
-        )
-        alert.accessoryView = formHelper.view
+        let nameField = NSTextField(string: displayedInitialName)
+        nameField.placeholderString = L10n.tr("Work, Research, Media…", "例如：工作、科研、媒体…")
+        nameField.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+        alert.accessoryView = nameField
 
         beginRailModalInteraction()
         alert.beginSheetModal(for: modalHost) { [weak self] response in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.endRailModalInteraction()
-                // Keep formHelper alive throughout the modal lifetime.
-                let values = formHelper.currentValues()
                 guard response == .alertFirstButtonReturn else { return }
 
-                let rawTrimmedName = values.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawTrimmedName = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 let trimmedName = (editingGroupID == nil && !isCreating && initialName == DefaultWebAppGroupPresentation.defaultName && rawTrimmedName == L10n.tr("Default", "默认"))
                     ? DefaultWebAppGroupPresentation.defaultName
                     : rawTrimmedName
@@ -8197,24 +8179,25 @@ final class PanelController: NSObject, NSWindowDelegate {
                     NSSound.beep()
                     return
                 }
-                let customHex = values.theme == .custom
-                    ? AppPreferencesStore.hex(from: values.customColor)
-                    : nil
-
                 let succeeded: Bool
                 if isCreating {
-                    succeeded = self.tabStore.createGroup(
-                        name: trimmedName,
-                        borderTheme: values.theme,
-                        customBorderColorHex: customHex,
-                        selectImmediately: true
-                    ) != nil
+                    succeeded = self.tabStore.createGroup(name: trimmedName, selectImmediately: true) != nil
                 } else {
+                    // Keep legacy color metadata for backups and older clients.
+                    // Renaming is not an authorization to erase that metadata.
+                    let theme: PanelBorderTheme?
+                    let hex: String?
+                    if let editingGroupID {
+                        guard let existing = self.tabStore.groups.first(where: { $0.id == editingGroupID }) else { return }
+                        theme = existing.borderTheme
+                        hex = existing.customBorderColorHex
+                    } else {
+                        theme = self.tabStore.defaultGroupPresentation.borderTheme
+                        hex = self.tabStore.defaultGroupPresentation.customBorderColorHex
+                    }
                     succeeded = self.tabStore.updateGroup(
-                        id: editingGroupID,
-                        name: trimmedName,
-                        borderTheme: values.theme,
-                        customBorderColorHex: customHex
+                        id: editingGroupID, name: trimmedName,
+                        borderTheme: theme, customBorderColorHex: hex
                     )
                 }
                 if !succeeded {
@@ -8462,124 +8445,6 @@ final class WindowSizeEditorAccessory: NSObject, NSTextFieldDelegate {
         }
         result = fraction
         host.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
-    }
-}
-
-@MainActor
-private final class GroupBorderEditorAccessoryHelper: NSObject {
-    let view: NSView
-    private let nameField: NSTextField
-    private let overrideCheckbox: NSButton
-    private let customColorWell: NSColorWell
-    private var swatchButtons: [BorderThemeSwatchButton] = []
-    private var selectedTheme: PanelBorderTheme?
-    private var customColor: NSColor
-
-    init(
-        initialName: String,
-        initialTheme: PanelBorderTheme?,
-        initialCustomColor: NSColor
-    ) {
-        self.nameField = NSTextField(string: initialName)
-        self.overrideCheckbox = NSButton(
-            checkboxWithTitle: L10n.tr("Custom Color for This Group Label", "为此分组标签单独指定颜色"),
-            target: nil,
-            action: nil
-        )
-        self.customColorWell = NSColorWell()
-        self.selectedTheme = initialTheme
-        self.customColor = initialCustomColor
-        self.view = NSView(frame: .zero)
-        super.init()
-
-        nameField.placeholderString = L10n.tr("Work, Research, Media…", "例如：工作、科研、媒体…")
-        nameField.widthAnchor.constraint(equalToConstant: 380).isActive = true
-
-        overrideCheckbox.state = initialTheme != nil ? .on : .off
-        overrideCheckbox.target = self
-        overrideCheckbox.action = #selector(overrideToggled(_:))
-
-        customColorWell.color = initialCustomColor
-        customColorWell.target = self
-        customColorWell.action = #selector(customColorChanged(_:))
-        customColorWell.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        customColorWell.heightAnchor.constraint(equalToConstant: 24).isActive = true
-
-        let row1 = NSStackView()
-        let row2 = NSStackView()
-        for row in [row1, row2] {
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 8
-        }
-        let allThemes = PanelBorderTheme.allCases
-        for (index, theme) in allThemes.enumerated() {
-            let button = BorderThemeSwatchButton(theme: theme, customColor: initialCustomColor)
-            button.target = self
-            button.action = #selector(swatchClicked(_:))
-            swatchButtons.append(button)
-            if index < 5 {
-                row1.addArrangedSubview(button)
-            } else {
-                row2.addArrangedSubview(button)
-            }
-        }
-        row2.addArrangedSubview(customColorWell)
-
-        let titleLabel = NSTextField(labelWithString: L10n.tr("Group Name", "分组名称"))
-        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-
-        let stack = NSStackView(views: [titleLabel, nameField, overrideCheckbox, row1, row2])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: view.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        view.setFrameSize(NSSize(width: 380, height: 1))
-        view.layoutSubtreeIfNeeded()
-        view.setFrameSize(NSSize(width: 380, height: ceil(stack.fittingSize.height)))
-        refreshSelectionUI()
-    }
-
-    func currentValues() -> (name: String, theme: PanelBorderTheme?, customColor: NSColor) {
-        let theme = overrideCheckbox.state == .on ? (selectedTheme ?? .rainbow) : nil
-        return (nameField.stringValue, theme, customColorWell.color)
-    }
-
-    @objc private func overrideToggled(_ sender: NSButton) {
-        if sender.state == .on, selectedTheme == nil {
-            selectedTheme = .rainbow
-        }
-        refreshSelectionUI()
-    }
-
-    @objc private func swatchClicked(_ sender: BorderThemeSwatchButton) {
-        selectedTheme = sender.theme
-        overrideCheckbox.state = .on
-        refreshSelectionUI()
-    }
-
-    @objc private func customColorChanged(_ sender: NSColorWell) {
-        customColor = sender.color
-        selectedTheme = .custom
-        overrideCheckbox.state = .on
-        refreshSelectionUI()
-    }
-
-    private func refreshSelectionUI() {
-        let activeTheme = overrideCheckbox.state == .on ? (selectedTheme ?? .rainbow) : nil
-        for button in swatchButtons {
-            button.customColor = customColor
-            button.isThemeSelected = button.theme == activeTheme
-            button.alphaValue = overrideCheckbox.state == .on ? 1.0 : 0.45
-        }
-        customColorWell.isEnabled = overrideCheckbox.state == .on && activeTheme == .custom
     }
 }
 

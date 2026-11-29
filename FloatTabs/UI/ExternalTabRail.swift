@@ -1010,8 +1010,6 @@ final class ExternalControlZoneView: NSView {
     private let pinControl = PinPanelControl()
     private let tabOverflowControl = RailOverflowControl()
     private let groupSectionDividerView = NSView()
-    private var globalBorderTheme: PanelBorderTheme = .rainbow
-    private var globalCustomBorderColor: NSColor = .systemBlue
     private var groupMenuOptions: [WebAppGroupMenuOption] = [
         WebAppGroupMenuOption(
             id: nil,
@@ -1293,16 +1291,8 @@ final class ExternalControlZoneView: NSView {
 
     func setGroupsSnapshot(
         options: [WebAppGroupMenuOption],
-        activeGroupID _: UUID?,
-        globalBorderTheme: PanelBorderTheme? = nil,
-        globalCustomBorderColor: NSColor? = nil
+        activeGroupID _: UUID?
     ) {
-        if let globalBorderTheme {
-            self.globalBorderTheme = globalBorderTheme
-        }
-        if let globalCustomBorderColor {
-            self.globalCustomBorderColor = globalCustomBorderColor
-        }
         groupMenuOptions = options.isEmpty
             ? [
                 WebAppGroupMenuOption(
@@ -1973,9 +1963,7 @@ final class ExternalControlZoneView: NSView {
         groupControls = groupMenuOptions.map { option in
             let control = WebAppGroupControl(
                 option: option,
-                allOptions: groupMenuOptions,
-                globalBorderTheme: globalBorderTheme,
-                globalCustomBorderColor: globalCustomBorderColor
+                allOptions: groupMenuOptions
             )
             control.isHidden = isRailCollapsed
             control.alphaValue = isRailCollapsed ? 0 : 1
@@ -6788,8 +6776,6 @@ final class GlobalSettingsControl: NSView, RailHoverInteractionOwner {
 final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
     let option: WebAppGroupMenuOption
     private let allOptions: [WebAppGroupMenuOption]
-    private var globalBorderTheme: PanelBorderTheme
-    private var globalCustomBorderColor: NSColor
 
     var onSelectGroup: ((UUID?) -> Void)?
     var onCreateGroup: (() -> Void)?
@@ -6800,10 +6786,11 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
     var stableIdentifier: String { option.stableIdentifier }
     var hasVisibleUnreadIndicator: Bool { !unreadDotView.isHidden }
     var isShowingHiddenGroupUnreadForTesting: Bool { hasHiddenGroupUnread }
-    var effectiveAccentThemeForTesting: PanelBorderTheme { effectiveBorderTheme }
+    var groupSymbolName: String { option.isActive ? "square.grid.2x2.fill" : "square.grid.2x2" }
+    var displayedGroupIconTint: NSColor? { iconView.contentTintColor }
+    var displayedGroupBackground: NSColor? { layer?.backgroundColor.flatMap(NSColor.init(cgColor:)) }
 
-    private let stripeView = NSView()
-    private let stripeGradientLayer = CAGradientLayer()
+    // A group is a neutral navigation control, not a source of border colors.
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let unreadDotView = NSView()
@@ -6824,66 +6811,27 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
 
     init(
         option: WebAppGroupMenuOption,
-        allOptions: [WebAppGroupMenuOption],
-        globalBorderTheme: PanelBorderTheme = .rainbow,
-        globalCustomBorderColor: NSColor = .systemBlue
+        allOptions: [WebAppGroupMenuOption]
     ) {
         self.option = option
         self.allOptions = allOptions
-        self.globalBorderTheme = globalBorderTheme
-        self.globalCustomBorderColor = globalCustomBorderColor
         super.init(frame: .zero)
 
         wantsLayer = true
         layer?.cornerRadius = ExternalTabMetrics.tabRadius
         layer?.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
 
-        stripeView.wantsLayer = true
-        stripeView.layer?.cornerRadius = 1.75
-        stripeView.layer?.masksToBounds = true
-        stripeView.translatesAutoresizingMaskIntoConstraints = false
-        stripeGradientLayer.startPoint = CGPoint(x: 0.5, y: 0)
-        stripeGradientLayer.endPoint = CGPoint(x: 0.5, y: 1)
-        stripeView.layer?.addSublayer(stripeGradientLayer)
-        addSubview(stripeView)
-
-        iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyDown
-        iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(iconView)
 
-        label.translatesAutoresizingMaskIntoConstraints = false
         label.maximumNumberOfLines = 1
         label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(label)
 
         unreadDotView.wantsLayer = true
         unreadDotView.layer?.cornerRadius = 3
-        unreadDotView.translatesAutoresizingMaskIntoConstraints = false
         unreadDotView.isHidden = option.isActive || option.unreadCount == 0
         addSubview(unreadDotView)
-
-        NSLayoutConstraint.activate([
-            stripeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            stripeView.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            stripeView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
-            stripeView.widthAnchor.constraint(equalToConstant: 3.5),
-
-            iconView.leadingAnchor.constraint(equalTo: stripeView.trailingAnchor, constant: 4),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 11),
-            iconView.heightAnchor.constraint(equalToConstant: 11),
-
-            label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 3.5),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            unreadDotView.topAnchor.constraint(equalTo: topAnchor, constant: 3.5),
-            unreadDotView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            unreadDotView.widthAnchor.constraint(equalToConstant: 6),
-            unreadDotView.heightAnchor.constraint(equalToConstant: 6),
-        ])
 
         setAccessibilityRole(.button)
         updateLabelsAndAppearance()
@@ -6904,10 +6852,19 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        stripeGradientLayer.frame = stripeView.bounds
-        CATransaction.commit()
+        // These controls are manually positioned by the rail, including a
+        // zero-size hidden state. Lay out children without required constraints.
+        let iconSize: CGFloat = 13
+        iconView.frame = NSRect(x: 6, y: max(0, (bounds.height - iconSize) / 2),
+                                width: min(iconSize, max(0, bounds.width - 6)),
+                                height: min(iconSize, bounds.height))
+        let labelX = iconView.frame.maxX + 4
+        label.frame = NSRect(x: labelX, y: max(0, (bounds.height - 16) / 2),
+                             width: max(0, bounds.width - labelX - 5),
+                             height: min(16, bounds.height))
+        unreadDotView.frame = NSRect(x: max(0, bounds.width - 10),
+                                     y: max(0, bounds.height - 9.5),
+                                     width: min(6, bounds.width), height: min(6, bounds.height))
         window?.invalidateCursorRects(for: self)
         updateShortOrExpandedTitle()
     }
@@ -7006,21 +6963,6 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         updateAppearance()
     }
 
-    private var effectiveBorderTheme: PanelBorderTheme {
-        option.borderTheme ?? .rainbow
-    }
-
-    private var effectiveAccentColor: NSColor {
-        switch effectiveBorderTheme {
-        case .rainbow:
-            return .systemPurple
-        case .custom:
-            return option.resolvedCustomColor ?? .systemBlue
-        default:
-            return effectiveBorderTheme.solidColor ?? .systemBlue
-        }
-    }
-
     func refreshLocalization() {
         updateLabelsAndAppearance()
     }
@@ -7030,8 +6972,6 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         let countText = option.slotCount == 1
             ? L10n.tr("1 tab", "1 个标签")
             : L10n.tr("\(option.slotCount) tabs", "\(option.slotCount) 个标签")
-        let borderDesc = option.borderTheme?.displayName
-            ?? L10n.tr("Default group color", "默认分组颜色")
         let unreadDesc: String
         if !option.isActive && option.unreadCount > 0 {
             unreadDesc = L10n.tr(" · \(option.unreadCount) unread", " · \(option.unreadCount) 条未读")
@@ -7041,8 +6981,8 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
             unreadDesc = ""
         }
         toolTip = L10n.tr(
-            "Group: \(displayGroupName) · \(countText)\(unreadDesc) · \(borderDesc)\nClick to switch · Right-click for options",
-            "分组：\(displayGroupName) · \(countText)\(unreadDesc) · \(borderDesc)\n单击切换分组 · 右键管理选项"
+            "Group: \(displayGroupName) · \(countText)\(unreadDesc)\nClick to switch · Right-click for options",
+            "分组：\(displayGroupName) · \(countText)\(unreadDesc)\n单击切换分组 · 右键管理选项"
         )
         if option.isActive {
             toolTip = (toolTip ?? "") + L10n.tr("\nClick to see all groups", "\n单击查看全部分组")
@@ -7072,46 +7012,12 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
     }
 
     private func applyResolvedAppearance() {
-        let accent = effectiveAccentColor
-        let baseFraction: CGFloat
-        if option.isActive {
-            baseFraction = isHovered ? 0.22 : 0.14
-        } else {
-            baseFraction = isHovered ? 0.13 : 0.06
-        }
         layer?.backgroundColor = NSColor.controlBackgroundColor
-            .blended(withFraction: baseFraction, of: accent)?
-            .withAlphaComponent(0.96)
-            .cgColor
+            .withAlphaComponent(option.isActive || isHovered ? 0.96 : 0.82).cgColor
+        layer?.borderColor = NSColor.clear.cgColor
+        layer?.borderWidth = 0
 
-        if option.isActive {
-            layer?.borderColor = accent.withAlphaComponent(0.82).cgColor
-            layer?.borderWidth = 1.5
-        } else {
-            layer?.borderColor = accent.withAlphaComponent(isHovered ? 0.58 : 0.32).cgColor
-            layer?.borderWidth = 1
-        }
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if effectiveBorderTheme == .rainbow {
-            stripeGradientLayer.colors = [
-                NSColor.systemBlue.cgColor,
-                NSColor.systemPurple.cgColor,
-                NSColor.systemPink.cgColor,
-                NSColor.systemOrange.cgColor,
-                NSColor.systemYellow.cgColor,
-                NSColor.systemGreen.cgColor,
-            ]
-            stripeGradientLayer.locations = [0, 0.2, 0.4, 0.6, 0.8, 1.0]
-        } else {
-            let cgAccent = accent.cgColor
-            stripeGradientLayer.colors = [cgAccent, cgAccent]
-            stripeGradientLayer.locations = [0, 1]
-        }
-        CATransaction.commit()
-
-        let symbolName = alwaysOpensMenu ? "chevron.down" : (option.isActive ? "square.grid.2x2.fill" : "square.grid.2x2")
+        let symbolName = groupSymbolName
         if let symbol = NSImage(
             systemSymbolName: symbolName,
             accessibilityDescription: nil
@@ -7123,9 +7029,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         ) {
             iconView.image = symbol
         }
-        iconView.contentTintColor = option.isActive
-            ? (accent.blended(withFraction: 0.25, of: .labelColor) ?? accent)
-            : accent.withAlphaComponent(0.88)
+        iconView.contentTintColor = option.isActive ? .labelColor : .secondaryLabelColor
 
         let showsUnread = (!option.isActive && option.unreadCount > 0) || hasHiddenGroupUnread
         unreadDotView.isHidden = !showsUnread
@@ -7160,7 +7064,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         menu.addItem(newGroup)
 
         let editGroup = NSMenuItem(
-            title: L10n.tr("Edit \"\(displayGroupName)\" & Color…", "编辑“\(displayGroupName)”与颜色…"),
+            title: L10n.tr("Edit \"\(displayGroupName)\"…", "编辑“\(displayGroupName)”…"),
             action: #selector(editGroupFromMenu(_:)),
             keyEquivalent: ""
         )
@@ -7197,7 +7101,7 @@ final class WebAppGroupControl: NSView, RailHoverInteractionOwner {
         }
 
         let editItem = NSMenuItem(
-            title: L10n.tr("Edit \"\(displayGroupName)\" & Color…", "编辑“\(displayGroupName)”与颜色…"),
+            title: L10n.tr("Edit \"\(displayGroupName)\"…", "编辑“\(displayGroupName)”…"),
             action: #selector(editGroupFromMenu(_:)),
             keyEquivalent: ""
         )

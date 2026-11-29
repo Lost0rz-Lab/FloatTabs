@@ -459,47 +459,39 @@ final class GroupsAndBookmarksTests: XCTestCase {
         XCTAssertEqual(selected?.id, bookmark.id)
     }
 
-    func testGroupControlDisplaysIndependentColorStripeAndUnreadBadge() {
-        let groupBID = UUID()
-        let defaultOption = WebAppGroupMenuOption(
-            id: nil,
-            name: "Default",
-            borderTheme: nil,
-            customBorderColorHex: nil,
-            isDefault: true,
-            isActive: false,
-            slotCount: 1,
-            unreadCount: 2
-        )
-        let activeOption = WebAppGroupMenuOption(
-            id: groupBID,
-            name: "Work",
-            borderTheme: .green,
-            customBorderColorHex: nil,
-            isDefault: false,
-            isActive: true,
-            slotCount: 1,
-            unreadCount: 1
-        )
-        let defaultControl = WebAppGroupControl(
-            option: defaultOption,
-            allOptions: [defaultOption, activeOption],
-            globalBorderTheme: .orange,
-            globalCustomBorderColor: .systemOrange
-        )
-        let activeControl = WebAppGroupControl(
-            option: activeOption,
-            allOptions: [defaultOption, activeOption],
-            globalBorderTheme: .orange,
-            globalCustomBorderColor: .systemOrange
-        )
-
-        XCTAssertEqual(defaultControl.effectiveAccentThemeForTesting, .rainbow)
-        XCTAssertEqual(activeControl.effectiveAccentThemeForTesting, .green)
-        XCTAssertTrue(defaultControl.hasVisibleUnreadIndicator)
-        XCTAssertFalse(activeControl.hasVisibleUnreadIndicator)
-        XCTAssertGreaterThan(activeControl.preferredWidth, defaultControl.preferredWidth)
-        XCTAssertGreaterThan(defaultControl.preferredWidth, ExternalTabMetrics.systemControlNormalWidth)
+    func testGroupControlUsesNeutralIconAndIgnoresLegacyColors() {
+        let id = UUID()
+        let active = WebAppGroupMenuOption(id: id, name: "Work", borderTheme: .green,
+            customBorderColorHex: nil, isDefault: false, isActive: true, slotCount: 1, unreadCount: 1)
+        let differentColor = WebAppGroupMenuOption(id: id, name: "Work", borderTheme: .custom,
+            customBorderColorHex: "#FF0000", isDefault: false, isActive: true, slotCount: 1, unreadCount: 1)
+        let inactive = WebAppGroupMenuOption(id: nil, name: "Default", borderTheme: .rainbow,
+            customBorderColorHex: nil, isDefault: true, isActive: false, slotCount: 1, unreadCount: 2)
+        let first = WebAppGroupControl(option: active, allOptions: [active, inactive])
+        let second = WebAppGroupControl(option: differentColor, allOptions: [differentColor, inactive])
+        let third = WebAppGroupControl(option: inactive, allOptions: [active, inactive])
+        for appearance in [NSAppearance(named: .aqua)!, NSAppearance(named: .darkAqua)!] {
+            for control in [first, second, third] {
+                control.appearance = appearance
+                control.refreshAppearance()
+                control.frame = NSRect(x: 0, y: 0, width: 76, height: 32)
+                control.layoutSubtreeIfNeeded()
+                XCTAssertEqual(control.layer?.borderWidth, 0)
+                XCTAssertTrue(control.constraints.isEmpty)
+            }
+            XCTAssertEqual(first.displayedGroupBackground, second.displayedGroupBackground)
+            XCTAssertEqual(first.displayedGroupIconTint, second.displayedGroupIconTint)
+            XCTAssertEqual(first.groupSymbolName, "square.grid.2x2.fill")
+            XCTAssertEqual(third.groupSymbolName, "square.grid.2x2")
+        }
+        first.setAlwaysOpensMenu(true)
+        XCTAssertEqual(first.groupSymbolName, "square.grid.2x2.fill")
+        XCTAssertTrue(first.makeSwitcherMenu().items.contains { $0.representedObject is NSNull })
+        XCTAssertFalse(first.makeSwitcherMenu().items.contains { $0.title.contains("& Color") })
+        XCTAssertTrue(third.hasVisibleUnreadIndicator)
+        XCTAssertFalse(first.hasVisibleUnreadIndicator)
+        XCTAssertGreaterThan(first.preferredWidth, third.preferredWidth)
+        XCTAssertGreaterThan(third.preferredWidth, ExternalTabMetrics.systemControlNormalWidth)
     }
 
     func testCrossGroupUnreadNotificationRoutingAndStatusMenuTitle() throws {
