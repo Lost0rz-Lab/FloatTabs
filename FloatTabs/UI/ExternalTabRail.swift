@@ -955,6 +955,7 @@ final class ExternalControlZoneView: NSView {
     var onManageBrowserProfiles: (() -> Void)?
     var onSaveToBookmarks: ((UUID) -> Void)?
     var onMoveSlotToGroup: ((UUID, UUID?) -> Void)?
+    var onCreateGroupForSlot: ((UUID) -> Void)?
     var onSelectGroup: ((UUID?) -> Void)?
     var onCreateGroup: (() -> Void)?
     var onEditGroup: ((UUID?) -> Void)?
@@ -1493,6 +1494,9 @@ final class ExternalControlZoneView: NSView {
         view.onSaveToBookmarks = { [weak self] slotID in self?.onSaveToBookmarks?(slotID) }
         view.onMoveToGroup = { [weak self] slotID, groupID in
             self?.onMoveSlotToGroup?(slotID, groupID)
+        }
+        view.onCreateGroupForSlot = { [weak self] slotID in
+            self?.onCreateGroupForSlot?(slotID)
         }
         view.onEdit = { [weak self] slotID in self?.onEdit?(slotID) }
         view.onRemove = { [weak self] slotID in self?.onRemove?(slotID) }
@@ -5343,6 +5347,7 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     var onManageBrowserProfiles: (() -> Void)?
     var onSaveToBookmarks: ((UUID) -> Void)?
     var onMoveToGroup: ((UUID, UUID?) -> Void)?
+    var onCreateGroupForSlot: ((UUID) -> Void)?
     var onPointerMoved: ((NSEvent) -> Void)?
     var onDragChanged: ((UUID, NSEvent) -> Void)?
     var onDragEnded: ((UUID) -> Void)?
@@ -5900,23 +5905,31 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
         profile.submenu = profileMenu
         menu.addItem(profile)
 
-        if groupMenuOptions.count > 1 {
-            let moveGroup = NSMenuItem(title: L10n.tr("Move to Group", "移动到分组"), action: nil, keyEquivalent: "")
-            let moveGroupMenu = NSMenu(title: L10n.tr("Move to Group", "移动到分组"))
-            for option in groupMenuOptions {
-                let item = NSMenuItem(
-                    title: L10n.defaultDisplayName(option.name),
-                    action: #selector(moveToGroupFromMenu(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = option.id?.uuidString ?? NSNull()
-                item.state = option.id == groupID ? .on : .off
-                moveGroupMenu.addItem(item)
-            }
-            moveGroup.submenu = moveGroupMenu
-            menu.addItem(moveGroup)
+        let moveGroup = NSMenuItem(title: L10n.tr("Move to Group", "移动到分组"), action: nil, keyEquivalent: "")
+        let moveGroupMenu = NSMenu(title: L10n.tr("Move to Group", "移动到分组"))
+        moveGroupMenu.autoenablesItems = false
+        for option in groupMenuOptions {
+            let item = NSMenuItem(
+                title: L10n.defaultDisplayName(option.name),
+                action: #selector(moveToGroupFromMenu(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = option.id?.uuidString ?? NSNull()
+            item.state = option.id == groupID ? .on : .off
+            item.isEnabled = option.id != groupID
+            moveGroupMenu.addItem(item)
         }
+        if !groupMenuOptions.isEmpty { moveGroupMenu.addItem(.separator()) }
+        let createGroup = NSMenuItem(
+            title: L10n.tr("New Group & Move…", "新建分组并移动…"),
+            action: #selector(createGroupForSlotFromMenu(_:)), keyEquivalent: ""
+        )
+        createGroup.target = self
+        createGroup.isEnabled = onCreateGroupForSlot != nil
+        moveGroupMenu.addItem(createGroup)
+        moveGroup.submenu = moveGroupMenu
+        menu.addItem(moveGroup)
 
         let runtimeRetention = NSMenuItem(
             title: L10n.tr("Runtime Retention", "运行时驻留"),
@@ -5966,8 +5979,15 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
     @objc private func reloadFromMenu(_ sender: NSMenuItem) { onReload?(slotID) }
     @objc private func saveToBookmarksFromMenu(_ sender: NSMenuItem) { onSaveToBookmarks?(slotID) }
     @objc private func moveToGroupFromMenu(_ sender: NSMenuItem) {
-        let groupID = (sender.representedObject as? String).flatMap(UUID.init(uuidString:))
-        onMoveToGroup?(slotID, groupID)
+        if sender.representedObject is NSNull {
+            onMoveToGroup?(slotID, nil)
+        } else if let raw = sender.representedObject as? String, let groupID = UUID(uuidString: raw) {
+            onMoveToGroup?(slotID, groupID)
+        }
+    }
+
+    @objc private func createGroupForSlotFromMenu(_ sender: NSMenuItem) {
+        onCreateGroupForSlot?(slotID)
     }
 
     @objc private func setWebsiteModeFromMenu(_ sender: NSMenuItem) {

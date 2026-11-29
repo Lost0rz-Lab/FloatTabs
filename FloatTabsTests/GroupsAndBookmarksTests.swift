@@ -6,6 +6,8 @@ import XCTest
 final class GroupsAndBookmarksTests: XCTestCase {
     private final class MemoryProfileRepository: ProfileRepositoryProtocol {
         var state: StoredWebAppState
+        var failSave = false
+        var saveCount = 0
 
         init(state: StoredWebAppState = .empty) {
             self.state = state
@@ -16,6 +18,8 @@ final class GroupsAndBookmarksTests: XCTestCase {
         }
 
         func save(_ state: StoredWebAppState) throws {
+            if failSave { throw CocoaError(.fileWriteUnknown) }
+            saveCount += 1
             self.state = state
         }
     }
@@ -332,13 +336,75 @@ final class GroupsAndBookmarksTests: XCTestCase {
             ),
         ])
 
+        var movedTo: UUID?
+        var movedSlot: UUID?
+        var createdFor: UUID?
+        tab.onMoveToGroup = { slotID, groupID in
+            movedSlot = slotID
+            movedTo = groupID
+        }
+        tab.onCreateGroupForSlot = { createdFor = $0 }
         let menu = tab.makeContextMenu()
         let moveItem = try XCTUnwrap(menu.item(withTitle: "Move to Group"))
         let submenu = try XCTUnwrap(moveItem.submenu)
-        XCTAssertEqual(submenu.items.map(\.title), ["Default", "Media"])
+        XCTAssertEqual(submenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "Media", "New Group & Move…"])
         XCTAssertEqual(submenu.item(withTitle: "Default")?.state, .on)
+        XCTAssertEqual(submenu.item(withTitle: "Default")?.isEnabled, false)
         XCTAssertEqual(submenu.item(withTitle: "Media")?.state, .off)
+        let media = try XCTUnwrap(submenu.item(withTitle: "Media"))
+        submenu.performActionForItem(at: submenu.index(of: media))
+        XCTAssertEqual(movedTo, groupB)
+        let create = try XCTUnwrap(submenu.item(withTitle: "New Group & Move…"))
+        XCTAssertTrue(create.isEnabled)
+        submenu.performActionForItem(at: submenu.index(of: create))
+        XCTAssertNotNil(movedSlot)
+        XCTAssertEqual(createdFor, movedSlot)
         XCTAssertNotNil(menu.item(withTitle: "Save to Bookmarks…"))
+        tab.setGroupMenuSnapshot(options: [])
+        let onlyCreate = try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Move to Group")?.submenu)
+        XCTAssertEqual(onlyCreate.items.map(\.title), ["New Group & Move…"])
+    }
+
+    func testCreateGroupAndMoveTabPersistsAtomicallyAndKeepsSourceSelection() throws {
+        let repo = MemoryProfileRepository()
+        let store = TabStore(repository: repo)
+        let remaining = try XCTUnwrap(store.add(name: "Keep", homeURL: URL(string: "https://keep.example.com")!))
+        let moving = try XCTUnwrap(store.add(name: "Move", homeURL: URL(string: "https://move.example.com")!))
+        XCTAssertEqual(store.activeTabID, moving.id)
+        let before = repo.saveCount
+        let group = try XCTUnwrap(store.createGroup(name: "New", selectImmediately: false, movingSlotID: moving.id))
+        XCTAssertEqual(repo.saveCount, before + 1)
+        XCTAssertNil(store.activeGroupID)
+        XCTAssertEqual(store.activeTabID, remaining.id)
+        XCTAssertEqual(store.activeGroupProfiles.map(\.id), [remaining.id])
+        XCTAssertTrue(store.selectGroup(id: group.id))
+        XCTAssertEqual(store.activeTabID, moving.id)
+        XCTAssertEqual(store.activeProfile?.renderingProfile, moving.renderingProfile)
+        let restored = TabStore(repository: repo)
+        XCTAssertEqual(restored.groups.map(\.id), [group.id])
+        XCTAssertEqual(restored.profiles.first { $0.id == moving.id }?.groupID, group.id)
+        XCTAssertTrue(restored.moveSlotToGroup(slotID: moving.id, groupID: nil))
+        XCTAssertNil(restored.profiles.first { $0.id == moving.id }?.groupID)
+    }
+
+    func testCreateGroupAndMoveFailureLeavesNoEmptyGroupOrMovedTab() throws {
+        let repo = MemoryProfileRepository()
+        let store = TabStore(repository: repo)
+        let moving = try XCTUnwrap(store.add(name: "Move", homeURL: URL(string: "https://move.example.com")!))
+        let before = repo.saveCount
+        XCTAssertNil(store.createGroup(name: "Missing", selectImmediately: false, movingSlotID: UUID()))
+        XCTAssertNil(store.createGroup(name: " ", selectImmediately: false, movingSlotID: moving.id))
+        XCTAssertNil(store.createGroup(name: store.defaultGroupPresentation.name, selectImmediately: false, movingSlotID: moving.id))
+        repo.failSave = true
+        XCTAssertNil(store.createGroup(name: "Failure", selectImmediately: false, movingSlotID: moving.id))
+        XCTAssertEqual(repo.saveCount, before)
+        XCTAssertTrue(store.groups.isEmpty)
+        XCTAssertNil(store.activeGroupID)
+        XCTAssertEqual(store.activeTabID, moving.id)
+        XCTAssertEqual(store.activeGroupProfiles.map(\.id), [moving.id])
+        let restored = TabStore(repository: repo)
+        XCTAssertTrue(restored.groups.isEmpty)
+        XCTAssertNil(restored.profiles.first?.groupID)
     }
 
     func testNestedBookmarkFoldersCyclePreventionAndPromotionOnDelete() throws {

@@ -3818,6 +3818,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         rail.onMoveSlotToGroup = { [weak self] slotID, groupID in
             _ = self?.tabStore.moveSlotToGroup(slotID: slotID, groupID: groupID)
         }
+        rail.onCreateGroupForSlot = { [weak self] slotID in
+            self?.presentGroupEditorSheet(editingGroupID: nil, isCreating: true, movingSlotID: slotID)
+        }
         rail.onSelectGroup = { [weak self] groupID in
             _ = self?.tabStore.selectGroup(id: groupID)
         }
@@ -8087,7 +8090,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
     }
 
-    private func presentGroupEditorSheet(editingGroupID: UUID?, isCreating: Bool) {
+    private func presentGroupEditorSheet(editingGroupID: UUID?, isCreating: Bool, movingSlotID: UUID? = nil) {
+        if let movingSlotID {
+            guard isCreating, tabStore.profiles.contains(where: { $0.id == movingSlotID }) else { return }
+        }
         guard let modalHost = modalPresentationHostWindow(),
               modalHost.attachedSheet == nil else {
             return
@@ -8116,13 +8122,17 @@ final class PanelController: NSObject, NSWindowDelegate {
             ?? preferencesStore.customBorderColor
 
         let alert = NSAlert()
-        alert.messageText = isCreating
-            ? L10n.tr("New Tab Group", "新建标签分组")
-            : L10n.tr("Edit Group & Border", "编辑分组与边框")
+        alert.messageText = movingSlotID != nil
+            ? L10n.tr("New Group & Move Tab", "新建分组并移动标签页")
+            : (isCreating
+                ? L10n.tr("New Tab Group", "新建标签分组")
+                : L10n.tr("Edit Group & Border", "编辑分组与边框"))
         alert.addButton(
-            withTitle: isCreating
-                ? L10n.tr("Create Group", "创建分组")
-                : L10n.tr("Save Changes", "保存更改")
+            withTitle: movingSlotID != nil
+                ? L10n.tr("Create & Move", "创建并移动")
+                : (isCreating
+                    ? L10n.tr("Create Group", "创建分组")
+                    : L10n.tr("Save Changes", "保存更改"))
         )
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
 
@@ -8163,7 +8173,8 @@ final class PanelController: NSObject, NSWindowDelegate {
                         name: trimmedName,
                         borderTheme: values.theme,
                         customBorderColorHex: customHex,
-                        selectImmediately: true
+                        selectImmediately: movingSlotID == nil,
+                        movingSlotID: movingSlotID
                     ) != nil
                 } else {
                     succeeded = self.tabStore.updateGroup(
