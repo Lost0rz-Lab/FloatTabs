@@ -578,11 +578,12 @@ private final class RenderingForm: NSObject {
         }
 
         for preset in windowPresets {
-            sizePopup.addItem(withTitle: preset.displayName)
-            sizePopup.lastItem?.representedObject = preset.id
+            let item = NSMenuItem(title: preset.displayName, action: nil, keyEquivalent: "")
+            item.representedObject = preset.id
+            sizePopup.menu?.addItem(item)
         }
         // Manual size is an editor-only state, not a saved reusable template.
-        sizePopup.addItem(withTitle: L10n.tr("Manual Size", "手动尺寸"))
+        sizePopup.menu?.addItem(NSMenuItem(title: L10n.tr("Manual Size", "手动尺寸"), action: nil, keyEquivalent: ""))
         if let match = windowPresets.first(where: { $0.matches(rendering) }),
            let index = windowPresets.firstIndex(where: { $0.id == match.id }) {
             sizePopup.selectItem(at: index)

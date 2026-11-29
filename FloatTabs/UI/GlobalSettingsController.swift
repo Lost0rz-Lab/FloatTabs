@@ -1177,20 +1177,30 @@ enum WindowPresetSaveDialog {
             defer { completion() }
             guard response == .alertFirstButtonReturn else { return }
             alert.window.endEditing(for: nil)
-            let name = combo.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = WindowSizePreset.nameKey(name)
-            let selected = presets.first(where: { WindowSizePreset.nameKey($0.displayName) == key })
-            // A stale dialog must not overwrite a newly created or renamed item.
-            let current = store.windowSizePresets
-            if let selected, !current.contains(selected) {
-                NSSound.beep()
-                return
-            }
-            guard store.saveWindowPreset(name: name, fraction: fraction, replacingID: selected?.id) else {
-                NSSound.beep()
-                return
+            if !commit(name: combo.stringValue, originalPresets: presets, store: store, fraction: fraction) {
+                showFailure(attachedTo: window)
             }
         }
+    }
+
+    static func commit(name: String, originalPresets: [WindowSizePreset],
+                       store: AppPreferencesStore, fraction: ViewportFraction) -> Bool {
+        let key = WindowSizePreset.nameKey(name)
+        guard !key.isEmpty else { return false }
+        let selected = originalPresets.first(where: { WindowSizePreset.nameKey($0.displayName) == key })
+        // A stale dialog must not overwrite a newly created or renamed item.
+        if let selected, !store.windowSizePresets.contains(selected) { return false }
+        return store.saveWindowPreset(name: name, fraction: fraction, replacingID: selected?.id)
+    }
+
+    static func showFailure(attachedTo window: NSWindow) {
+        guard window.attachedSheet == nil else { NSSound.beep(); return }
+        let error = NSAlert()
+        error.messageText = L10n.tr("Window Preset Not Saved", "未保存窗口预设")
+        error.informativeText = L10n.tr("Use a unique, nonempty name. Original default names are reserved; reopen the dialog if the list changed.",
+                                        "请使用不重复的非空名称。原始默认名称保留；若列表已变化，请重新打开弹窗。")
+        error.addButton(withTitle: L10n.tr("OK", "确定"))
+        error.beginSheetModal(for: window)
     }
 }
 
@@ -1225,7 +1235,7 @@ private final class AppearanceSettingsViewController: NSViewController {
     private let fixedSizeSection = NSStackView()
     private let onCaptureWindowPreset: () -> ViewportFraction?
     private var selectedPresetID: String?
-    private var presetObserver: NSObjectProtocol?
+    private var presetObservers: [NSObjectProtocol] = []
     private let savePresetButton = NSButton(title: L10n.tr("Save Current Size…", "保存当前尺寸…"), target: nil, action: nil)
     private let renamePresetButton = NSButton(title: L10n.tr("Rename", "重命名"), target: nil, action: nil)
     private let deletePresetButton = NSButton(title: L10n.tr("Delete", "删除"), target: nil, action: nil)
@@ -1240,7 +1250,7 @@ private final class AppearanceSettingsViewController: NSViewController {
     }
 
     deinit {
-        if let presetObserver { NotificationCenter.default.removeObserver(presetObserver) }
+        for observer in presetObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
 
@@ -1295,10 +1305,14 @@ private final class AppearanceSettingsViewController: NSViewController {
             actions,
             resetPresetsButton,
         ], in: .leading)
-        presetObserver = NotificationCenter.default.addObserver(
-            forName: .floatTabsWindowPresetsDidChange, object: preferencesStore, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.synchronizeFixedSizeControls() }
+        presetObservers = [
+            Notification.Name.floatTabsWindowPresetsDidChange,
+            .floatTabsFixedWindowSizeDidChange,
+            .floatTabsWindowSizeModeDidChange,
+        ].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: preferencesStore, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.synchronizeFixedSizeControls() }
+            }
         }
         fixedSizeSection.orientation = .vertical
         fixedSizeSection.alignment = .leading
@@ -1442,7 +1456,10 @@ private final class AppearanceSettingsViewController: NSViewController {
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             alert.window.endEditing(for: nil)
-            if !self.preferencesStore.renameWindowPreset(id: id, name: field.stringValue) { NSSound.beep() }
+            if !self.preferencesStore.windowSizePresets.contains(preset)
+                || !self.preferencesStore.renameWindowPreset(id: id, name: field.stringValue) {
+                WindowPresetSaveDialog.showFailure(attachedTo: window)
+            }
         }
     }
 
@@ -1457,7 +1474,10 @@ private final class AppearanceSettingsViewController: NSViewController {
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            if !self.preferencesStore.deleteWindowPreset(id: id) { NSSound.beep() }
+            if !self.preferencesStore.windowSizePresets.contains(preset)
+                || !self.preferencesStore.deleteWindowPreset(id: id) {
+                WindowPresetSaveDialog.showFailure(attachedTo: window)
+            }
         }
     }
 
@@ -1470,7 +1490,7 @@ private final class AppearanceSettingsViewController: NSViewController {
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            if !self.preferencesStore.resetFactoryWindowPresets() { NSSound.beep() }
+            if !self.preferencesStore.resetFactoryWindowPresets() { WindowPresetSaveDialog.showFailure(attachedTo: window) }
         }
     }
 
@@ -1535,32 +1555,32 @@ private final class AppearanceSettingsViewController: NSViewController {
             selectedPresetID = presets.first(where: {
                 (currentID == nil || currentID == $0.id)
                     && $0.matches(preset: preferencesStore.fixedViewportPreset, fraction: preferencesStore.fixedViewportFraction)
-            })?.id ?? selectedPresetID.flatMap { id in presets.contains(where: { $0.id == id }) ? id : nil }
+            })?.id
         } else if !presets.contains(where: { $0.id == selectedPresetID }) {
             selectedPresetID = presets.first?.id
         }
         fixedSizeControl.removeAllItems()
+        fixedSizeControl.menu?.autoenablesItems = false
         if selectedPresetID == nil {
-            fixedSizeControl.addItem(withTitle: L10n.tr("Select Preset", "选择预设"))
-            fixedSizeControl.lastItem?.isEnabled = false
+            let placeholder = NSMenuItem(title: L10n.tr("Select Preset", "选择预设"), action: nil, keyEquivalent: "")
+            placeholder.isEnabled = false
+            fixedSizeControl.menu?.addItem(placeholder)
         }
         for preset in presets {
-            fixedSizeControl.addItem(withTitle: preset.displayName)
-            fixedSizeControl.lastItem?.representedObject = preset.id
+            let item = NSMenuItem(title: preset.displayName, action: nil, keyEquivalent: "")
+            item.representedObject = preset.id
+            fixedSizeControl.menu?.addItem(item)
         }
         if let selectedPresetID,
            let item = fixedSizeControl.itemArray.first(where: { $0.representedObject as? String == selectedPresetID }) {
             fixedSizeControl.select(item)
         }
         fixedSizeControl.isEnabled = canEdit && !presets.isEmpty
+        savePresetButton.toolTip = canEdit ? nil : L10n.tr("Window preset data is unreadable.", "窗口预设数据无法读取。")
         savePresetButton.isEnabled = canEdit
         renamePresetButton.isEnabled = canEdit && selectedPresetID != nil
         deletePresetButton.isEnabled = canEdit && selectedPresetID != nil
         resetPresetsButton.isEnabled = canEdit
-    }
-
-    private static func sizeText(_ value: CGFloat) -> String {
-        String(Int(value.rounded()))
     }
 
     private static func titleLabel(_ text: String) -> NSTextField {
@@ -1575,13 +1595,6 @@ private final class AppearanceSettingsViewController: NSViewController {
         label.textColor = .secondaryLabelColor
         label.maximumNumberOfLines = 0
         label.widthAnchor.constraint(lessThanOrEqualToConstant: 540).isActive = true
-        return label
-    }
-
-    private static func detailInlineLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = .systemFont(ofSize: 11.5)
-        label.textColor = .secondaryLabelColor
         return label
     }
 

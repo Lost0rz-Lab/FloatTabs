@@ -466,6 +466,8 @@ final class AppPreferencesStore {
                              fixedFraction: ViewportFraction?, savedCustom: ViewportFraction?,
                              fixedPreset: SimpleViewportPreset? = nil,
                              presets: [WindowSizePreset]? = nil, fixedPresetID: String? = nil) {
+        let restoredPresets = presets ?? WindowSizePreset.migrated(legacy: savedCustom)
+        guard WindowSizePreset.valid(restoredPresets) else { return }
         defaults.set(followPreferredSize, forKey: Self.followPreferredSizeKey)
         if let fixedSize {
             let normalized = Self.normalizedFixedViewportSize(fixedSize)
@@ -490,7 +492,7 @@ final class AppPreferencesStore {
         if let fixedPresetID { defaults.set(fixedPresetID, forKey: Self.fixedWindowPresetIDKey) }
         else { defaults.removeObject(forKey: Self.fixedWindowPresetIDKey) }
         // Backup decode validates the list before any profile mutation.
-        _ = storeWindowPresets(presets ?? WindowSizePreset.migrated(legacy: savedCustom))
+        _ = storeWindowPresets(restoredPresets)
         NotificationCenter.default.post(name: .floatTabsWindowSizeModeDidChange, object: self)
     }
 

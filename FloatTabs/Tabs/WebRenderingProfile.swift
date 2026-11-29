@@ -274,6 +274,14 @@ struct WindowSizePreset: Codable, Equatable {
 
     static let legacyCustomID = "legacy-custom"
 
+    // Reserve the original bilingual factory names for their own identities.
+    // Reset and a language change must never introduce a duplicate name.
+    private static let factoryNames: [String: [String]] = [
+        "factory-portrait": ["Portrait", "竖屏"],
+        "factory-landscape": ["Landscape", "横屏"],
+        "factory-large": ["Large", "大窗口"],
+    ]
+
     var displayName: String {
         name ?? Self.factory.first(where: { $0.id == id })?.standard?.displayName ?? id
     }
@@ -291,6 +299,9 @@ struct WindowSizePreset: Codable, Equatable {
                 && (item.name != nil || factoryItem != nil)
                 && !nameKey(item.displayName).isEmpty
                 && names.insert(nameKey(item.displayName)).inserted
+                && !factoryNames.contains(where: { owner, labels in
+                    owner != item.id && labels.contains(where: { nameKey($0) == nameKey(item.displayName) })
+                })
                 && ((item.standard == nil) != (item.fraction == nil))
                 && (item.standard == nil || item.standard == factoryItem?.standard)
         }

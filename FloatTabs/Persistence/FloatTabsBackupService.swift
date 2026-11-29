@@ -263,6 +263,9 @@ struct FloatTabsBackupService {
 
         if schemaVersion == 1 {
             let legacy = try decoder.decode(LegacyBackupDocumentV1.self, from: data)
+            if let presets = legacy.globalPreferences.windowSizePresets, !WindowSizePreset.valid(presets) {
+                throw FloatTabsBackupError.restoreFailed
+            }
             let migratedProfiles = legacy.webAppState.profiles.map { profile -> WebAppProfile in
                 var migrated = profile
                 // Historical backups never had Profile isolation. Even if a

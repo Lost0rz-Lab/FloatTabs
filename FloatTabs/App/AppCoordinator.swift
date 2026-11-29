@@ -821,7 +821,8 @@ final class AppCoordinator {
         _ = try? backupService.writeAutomaticVersionSnapshot(makeBackupDocument())
     }
 
-    private func makeBackupDocument(now: Date = Date()) -> FloatTabsBackupDocument {
+    private func makeBackupDocument(now: Date = Date()) throws -> FloatTabsBackupDocument {
+        guard preferencesStore.canEditWindowPresets else { throw FloatTabsBackupError.restoreFailed }
         let shortcut = KeyboardShortcuts.getShortcut(for: .toggleFloatTabs)
         let shortcutBackup = shortcut.map {
             FloatTabsBackupShortcut(
@@ -863,7 +864,7 @@ final class AppCoordinator {
                 fixedViewportFraction: preferencesStore.fixedViewportFraction,
                 fixedViewportPreset: preferencesStore.hasStoredFixedViewportSize ? preferencesStore.fixedViewportPreset : nil,
                 savedCustomViewportFraction: preferencesStore.savedCustomViewportFraction,
-                windowSizePresets: preferencesStore.canEditWindowPresets ? preferencesStore.windowSizePresets : nil,
+                windowSizePresets: preferencesStore.windowSizePresets,
                 fixedWindowPresetID: preferencesStore.fixedWindowPresetID,
                 isTabRailCollapsed: preferencesStore.isTabRailCollapsed,
                 menuBarDisplayMode: preferencesStore.menuBarDisplayMode,

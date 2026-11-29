@@ -1132,7 +1132,7 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(menu.item(withTitle: "Website Mode")?.submenu?.items.map(\.title), ["Desktop", "Mobile"])
         XCTAssertEqual(
             menu.item(withTitle: "Window Size")?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.title),
-            ["Portrait", "Landscape", "Large", "Custom", "Save Current Size as Custom"]
+            ["Portrait", "Landscape", "Large", "Save Current Size…"]
         )
         let groupMenu = try! XCTUnwrap(menu.item(withTitle: "Move to Group")?.submenu)
         XCTAssertEqual(groupMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "New Group & Move…"])
@@ -1165,18 +1165,18 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertFalse(actionTitles.contains("Rename…"))
     }
 
-    func testReusableCustomSizeMenuUsesSharedValueAndSavesOnlyActiveTab() throws {
+    func testNamedPresetMenuUsesDynamicListAndSavesOnlyActiveTab() throws {
         let (_, zone) = makeZoneHarness()
         let active = makeProfile(order: 0, name: "First")
         let other = makeProfile(order: 1, name: "Second")
-        var saved: ViewportFraction?
+        let saved = WindowSizePreset(id: "saved", name: "Coding", standard: nil,
+                                     fraction: ViewportFraction(width: 0.4, height: 0.8))
+        var presets = WindowSizePreset.factory
         var applied: UUID?
-        zone.savedCustomViewportProvider = { saved }
-        zone.onSaveCurrentWindowSize = { _ in
-            saved = ViewportFraction(width: 0.4, height: 0.8)
-        }
-        zone.onSetWindowSize = { id, preset in
-            if preset == .custom { applied = id }
+        zone.windowPresetsProvider = { presets }
+        zone.onSaveCurrentWindowSize = { _ in presets.append(saved) }
+        zone.onSetWindowSize = { id, presetID in
+            if presetID == saved.id { applied = id }
         }
         zone.apply(profiles: [active, other], activeTabID: active.id)
         let first = try XCTUnwrap(zone.tabView(for: active.id))
@@ -1185,17 +1185,20 @@ final class ExternalShellTests: XCTestCase {
             try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Window Size")?.submenu)
         }
         let initial = try sizeMenu(first)
-        XCTAssertFalse(try XCTUnwrap(initial.item(withTitle: "Custom")).isEnabled)
-        let save = try XCTUnwrap(initial.item(withTitle: "Save Current Size as Custom"))
+        XCTAssertNil(initial.item(withTitle: "Coding"))
+        XCTAssertNil(initial.item(withTitle: "Custom"))
+        let save = try XCTUnwrap(initial.item(withTitle: "Save Current Size…"))
         XCTAssertTrue(save.isEnabled)
         initial.performActionForItem(at: initial.index(of: save))
-        XCTAssertNotNil(saved)
         let next = try sizeMenu(second)
-        XCTAssertFalse(try XCTUnwrap(next.item(withTitle: "Save Current Size as Custom")).isEnabled)
-        let custom = try XCTUnwrap(next.item(withTitle: "Custom"))
+        XCTAssertFalse(try XCTUnwrap(next.item(withTitle: "Save Current Size…")).isEnabled)
+        let custom = try XCTUnwrap(next.item(withTitle: "Coding"))
         XCTAssertTrue(custom.isEnabled)
         next.performActionForItem(at: next.index(of: custom))
         XCTAssertEqual(applied, other.id)
+        presets = []
+        let empty = try sizeMenu(first)
+        XCTAssertEqual(empty.items.filter { !$0.isSeparatorItem }.map(\.title), ["Save Current Size…"])
     }
 
     func testSavedCustomSizeAppliesToAnotherTabWithoutResizingActiveWindow() throws {
@@ -1216,14 +1219,13 @@ final class ExternalShellTests: XCTestCase {
         controller.showFloatTabs()
         let frame = controller.debugPanelFrame
         let beforeSave = try XCTUnwrap(store.activeProfile?.renderingProfile)
-        let menu = try XCTUnwrap(controller.debugWindowSizeMenu(for: first.id))
-        let save = try XCTUnwrap(menu.item(withTitle: "Save Current Size as Custom"))
-        menu.performActionForItem(at: menu.index(of: save))
-        let fraction = try XCTUnwrap(preferences.savedCustomViewportFraction)
+        let fraction = try XCTUnwrap(controller.currentWindowPresetFraction())
+        XCTAssertTrue(WindowPresetSaveDialog.commit(name: "Coding", originalPresets: preferences.windowSizePresets,
+                                                     store: preferences, fraction: fraction))
         XCTAssertEqual(store.activeProfile?.renderingProfile, beforeSave, "Saving must not change the current app's preset")
-        XCTAssertEqual(AppPreferencesStore(defaults: defaults).savedCustomViewportFraction, fraction)
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).windowSizePresets.last?.fraction, fraction)
         let otherMenu = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
-        let custom = try XCTUnwrap(otherMenu.item(withTitle: "Custom"))
+        let custom = try XCTUnwrap(otherMenu.item(withTitle: "Coding"))
         otherMenu.performActionForItem(at: otherMenu.index(of: custom))
         XCTAssertEqual(store.activeTabID, first.id)
         XCTAssertEqual(controller.debugPanelFrame, frame)
@@ -1233,12 +1235,13 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(updated.groupID, other.groupID)
         XCTAssertEqual(updated.renderingProfile.websiteMode, other.renderingProfile.websiteMode)
         XCTAssertEqual(updated.renderingProfile.zoom, other.renderingProfile.zoom)
-        XCTAssertEqual(preferences.savedCustomViewportFraction, fraction)
+        XCTAssertEqual(preferences.windowSizePresets.last?.fraction, fraction)
 
         // Overwrite the template, but an app that already copied the previous
         // template must retain its own dimensions until explicitly reapplied.
         let replacement = ViewportFraction(width: 0.65, height: 0.60)
-        preferences.savedCustomViewportFraction = replacement
+        XCTAssertTrue(WindowPresetSaveDialog.commit(name: "Coding", originalPresets: preferences.windowSizePresets,
+                                                     store: preferences, fraction: replacement))
         XCTAssertTrue(store.select(id: other.id))
         let expected = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
             legacySize: updated.renderingProfile.viewportSize,
@@ -1256,10 +1259,11 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(moved.width, expectedMoved.width, accuracy: 1)
         XCTAssertEqual(moved.height, expectedMoved.height, accuracy: 1)
         let reapply = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
-        let currentCustom = try XCTUnwrap(reapply.item(withTitle: "Custom"))
+        let currentCustom = try XCTUnwrap(reapply.item(withTitle: "Coding"))
+        XCTAssertEqual(currentCustom.state, .off)
         reapply.performActionForItem(at: reapply.index(of: currentCustom))
         XCTAssertEqual(store.activeProfile?.renderingProfile.customViewportFraction, replacement)
-        XCTAssertEqual(preferences.savedCustomViewportFraction, replacement)
+        XCTAssertEqual(preferences.windowSizePresets.last?.fraction, replacement)
         controller.hideFloatTabs()
     }
 
