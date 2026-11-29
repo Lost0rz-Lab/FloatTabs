@@ -117,6 +117,7 @@ enum WebAppEditorController {
         includesDefaultProfile: Bool = true,
         initialBrowserProfileID: UUID? = nil,
         allowsWindowSizeEditing: Bool = true,
+        windowPresets: [WindowSizePreset] = WindowSizePreset.factory,
         bookmarkFolders: [BookmarkFolder] = [],
         bookmarks: [BookmarkItem] = [],
         onManageBookmarks: (() -> Void)? = nil,
@@ -133,6 +134,7 @@ enum WebAppEditorController {
             initialRetention: .automatic,
             showsPrimaryRenderingControls: true,
             allowsWindowSizeEditing: allowsWindowSizeEditing,
+            windowPresets: windowPresets,
             allowsBrowserProfileEditing: true,
             nameIsOptional: true,
             browserProfileOptions: browserProfileOptions(
@@ -216,6 +218,7 @@ enum WebAppEditorController {
         includesDefaultProfile: Bool = true,
         allowsBrowserProfileEditing: Bool = true,
         allowsWindowSizeEditing: Bool = true,
+        windowPresets: [WindowSizePreset] = WindowSizePreset.factory,
         attachedTo window: NSWindow,
         completion: @escaping (WebAppEditorValue?) -> Void
     ) {
@@ -229,6 +232,7 @@ enum WebAppEditorController {
             initialRetention: profile.runtimeRetentionPreference,
             showsPrimaryRenderingControls: true,
             allowsWindowSizeEditing: allowsWindowSizeEditing,
+            windowPresets: windowPresets,
             allowsBrowserProfileEditing: allowsBrowserProfileEditing,
             nameIsOptional: false,
             browserProfileOptions: browserProfileOptions(
@@ -272,6 +276,7 @@ enum WebAppEditorController {
         initialRetention: SlotRuntimeRetentionPreference,
         showsPrimaryRenderingControls: Bool,
         allowsWindowSizeEditing: Bool,
+        windowPresets: [WindowSizePreset],
         allowsBrowserProfileEditing: Bool,
         nameIsOptional: Bool,
         browserProfileOptions: [WebAppEditorBrowserProfileOption]?,
@@ -304,7 +309,8 @@ enum WebAppEditorController {
             initial: initialRendering,
             initialRetention: initialRetention,
             showsPrimaryRenderingControls: showsPrimaryRenderingControls,
-            allowsWindowSizeEditing: allowsWindowSizeEditing
+            allowsWindowSizeEditing: allowsWindowSizeEditing,
+            windowPresets: windowPresets
         )
 
         let profilePicker: NSPopUpButton?
@@ -521,6 +527,7 @@ private final class RenderingForm: NSObject {
 
     private let modePopup = NSPopUpButton()
     private let sizePopup = NSPopUpButton()
+    private let windowPresets: [WindowSizePreset]
     private let initialRendering: WebRenderingProfile
     private let sizingReferenceFrame: NSRect
     private let initialSizeFields: CGSize
@@ -546,11 +553,13 @@ private final class RenderingForm: NSObject {
         initial: WebRenderingProfile,
         initialRetention: SlotRuntimeRetentionPreference = .automatic,
         showsPrimaryRenderingControls: Bool = true,
-        allowsWindowSizeEditing: Bool = true
+        allowsWindowSizeEditing: Bool = true,
+        windowPresets: [WindowSizePreset] = WindowSizePreset.factory
     ) {
         let rendering = initial.normalized()
         self.initialRendering = rendering
         self.allowsWindowSizeEditing = allowsWindowSizeEditing
+        self.windowPresets = windowPresets
         let referenceFrame = Self.referenceDisplayFrame
         self.sizingReferenceFrame = referenceFrame
         let initialFraction = rendering.customViewportFraction ?? ViewportFraction(
@@ -568,9 +577,17 @@ private final class RenderingForm: NSObject {
             modePopup.selectItem(at: index)
         }
 
-        sizePopup.addItems(withTitles: SimpleViewportPreset.selectableCases.map(\.menuTitle))
-        if let index = SimpleViewportPreset.selectableCases.firstIndex(of: rendering.sizePreset.presentationPreset) {
+        for preset in windowPresets {
+            sizePopup.addItem(withTitle: preset.displayName)
+            sizePopup.lastItem?.representedObject = preset.id
+        }
+        // Manual size is an editor-only state, not a saved reusable template.
+        sizePopup.addItem(withTitle: L10n.tr("Manual Size", "手动尺寸"))
+        if let match = windowPresets.first(where: { $0.matches(rendering) }),
+           let index = windowPresets.firstIndex(where: { $0.id == match.id }) {
             sizePopup.selectItem(at: index)
+        } else {
+            sizePopup.selectItem(at: windowPresets.count)
         }
 
         widthField.stringValue = String(format: "%.0f", Double(initialSize.width))
@@ -728,7 +745,7 @@ private final class RenderingForm: NSObject {
         let orientationIndex = orientationPopup.indexOfSelectedItem
 
         guard WebsiteMode.allCases.indices.contains(modeIndex),
-              SimpleViewportPreset.selectableCases.indices.contains(sizeIndex),
+              (0...windowPresets.count).contains(sizeIndex),
               ZoomSteps.values.indices.contains(zoomIndex),
               SlotRuntimeRetentionPreference.allCases.indices.contains(retentionIndex),
               BrowserIdentity.allCases.indices.contains(identityIndex),
@@ -737,7 +754,7 @@ private final class RenderingForm: NSObject {
         }
 
         let mode = WebsiteMode.allCases[modeIndex]
-        let selectedPreset = SimpleViewportPreset.selectableCases[sizeIndex]
+        let selectedPreset = windowPresets.indices.contains(sizeIndex) ? windowPresets[sizeIndex] : nil
         let retention = SlotRuntimeRetentionPreference.allCases[retentionIndex]
         let identity = BrowserIdentity.allCases[identityIndex]
         let selectedOrientation = DeviceOrientation.allCases[orientationIndex]
@@ -746,34 +763,38 @@ private final class RenderingForm: NSObject {
         let orientation: DeviceOrientation
         let size: CGSize
         var customFraction: ViewportFraction? = nil
+        var windowPresetID: String? = nil
         let preserveInitialSizing = !allowsWindowSizeEditing || (
             !sizingSelectionChanged
-            && selectedPreset == initialRendering.sizePreset.presentationPreset
             && selectedOrientation == initialRendering.orientation
             && selectedDevicePreset()?.id == initialRendering.devicePresetID
             && parsedCustomSize() == initialSizeFields
         )
-        if !preserveInitialSizing {
-            preset = selectedPreset
-            if let presetSize = preset.size {
-                orientation = preset.presetOrientation ?? selectedOrientation
-                size = presetSize
-            } else {
-                guard let parsed = parsedCustomSize() else { return nil }
-                if selectedDevicePreset() != nil {
-                    size = parsed
-                    orientation = selectedOrientation
-                } else {
-                    customFraction = ViewportFraction(width: parsed.width / 100, height: parsed.height / 100)
-                    size = ScreenPositioning.responsiveViewport(preset: .custom, custom: customFraction, legacySize: initialRendering.viewportSize, visibleFrame: sizingReferenceFrame)
-                    orientation = size.width > size.height ? .landscape : .portrait
-                }
-            }
-        } else {
+        if preserveInitialSizing {
             preset = initialRendering.sizePreset
             orientation = initialRendering.orientation
             size = initialRendering.viewportSize
             customFraction = initialRendering.customViewportFraction
+            windowPresetID = initialRendering.windowPresetID
+        } else if let selectedPreset {
+            let applied = selectedPreset.applying(to: initialRendering, visibleFrame: sizingReferenceFrame)
+            preset = applied.sizePreset
+            orientation = applied.orientation
+            size = applied.viewportSize
+            customFraction = applied.customViewportFraction
+            windowPresetID = applied.windowPresetID
+        } else {
+            preset = .custom
+            guard let parsed = parsedCustomSize() else { return nil }
+            if selectedDevicePreset() != nil {
+                size = parsed
+                orientation = selectedOrientation
+            } else {
+                customFraction = ViewportFraction(width: parsed.width / 100, height: parsed.height / 100)
+                size = ScreenPositioning.responsiveViewport(preset: .custom, custom: customFraction,
+                    legacySize: initialRendering.viewportSize, visibleFrame: sizingReferenceFrame)
+                orientation = size.width > size.height ? .landscape : .portrait
+            }
         }
 
         let customUA: String?
@@ -810,7 +831,8 @@ private final class RenderingForm: NSObject {
             viewportWidth: size.width,
             viewportHeight: size.height,
             zoom: ZoomSteps.values[zoomIndex],
-            customViewportFraction: customFraction
+            customViewportFraction: customFraction,
+            windowPresetID: windowPresetID
         ).normalized()
         return (rendering, retention)
     }
@@ -882,15 +904,18 @@ private final class RenderingForm: NSObject {
 
     @objc private func sizeSelectionChanged(_ sender: NSPopUpButton) {
         let index = sender.indexOfSelectedItem
-        guard SimpleViewportPreset.selectableCases.indices.contains(index) else { return }
+        guard (0...windowPresets.count).contains(index) else { return }
         sizingSelectionChanged = true
-        let preset = SimpleViewportPreset.selectableCases[index]
-        if let size = preset.size {
-            let fraction = ViewportFraction(viewport: ScreenPositioning.responsiveViewport(preset: preset, legacySize: size, visibleFrame: sizingReferenceFrame), visibleFrame: sizingReferenceFrame)
+        if windowPresets.indices.contains(index) {
+            let preset = windowPresets[index]
+            let rendering = preset.applying(to: initialRendering, visibleFrame: sizingReferenceFrame)
+            let fraction = rendering.customViewportFraction ?? ViewportFraction(
+                viewport: ScreenPositioning.responsiveViewport(for: rendering, visibleFrame: sizingReferenceFrame),
+                visibleFrame: sizingReferenceFrame)
             setSizeFields(CGSize(width: fraction.width * 100, height: fraction.height * 100))
             devicePopup.selectItem(at: 0)
             sizeFieldsUsePoints = false
-            selectOrientation(preset.presetOrientation ?? .portrait)
+            selectOrientation(rendering.orientation)
         }
         updateCustomFieldEditability()
     }
@@ -905,7 +930,7 @@ private final class RenderingForm: NSObject {
     @objc private func deviceSelectionChanged(_ sender: NSPopUpButton) {
         sizingSelectionChanged = true
         guard let orientation = selectedOrientation() else { return }
-        selectSimplePreset(.custom)
+        sizePopup.selectItem(at: windowPresets.count)
         if let device = selectedDevicePreset() {
             setSizeFields(device.size(for: orientation))
             sizeFieldsUsePoints = true
@@ -921,7 +946,7 @@ private final class RenderingForm: NSObject {
     @objc private func orientationSelectionChanged(_ sender: NSPopUpButton) {
         sizingSelectionChanged = true
         guard let orientation = selectedOrientation() else { return }
-        selectSimplePreset(.custom)
+        sizePopup.selectItem(at: windowPresets.count)
         if let device = selectedDevicePreset() {
             setSizeFields(device.size(for: orientation))
         } else if let current = parsedCustomSize() {
@@ -982,11 +1007,6 @@ private final class RenderingForm: NSObject {
         return CGSize(width: width, height: height)
     }
 
-    private func selectSimplePreset(_ preset: SimpleViewportPreset) {
-        guard let index = SimpleViewportPreset.selectableCases.firstIndex(of: preset) else { return }
-        sizePopup.selectItem(at: index)
-    }
-
     private func selectOrientation(_ orientation: DeviceOrientation) {
         guard let index = DeviceOrientation.allCases.firstIndex(of: orientation) else { return }
         orientationPopup.selectItem(at: index)
@@ -1009,8 +1029,7 @@ private final class RenderingForm: NSObject {
 
     private func updateCustomFieldEditability() {
         let index = sizePopup.indexOfSelectedItem
-        let isCustom = SimpleViewportPreset.selectableCases.indices.contains(index)
-            && SimpleViewportPreset.selectableCases[index] == .custom
+        let isCustom = index == windowPresets.count
         let unit = selectedDevicePreset() == nil ? "%" : "pt"
         sizeUnitLabel.stringValue = unit
         sizeUnitLabel.textColor = .secondaryLabelColor

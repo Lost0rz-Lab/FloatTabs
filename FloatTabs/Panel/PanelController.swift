@@ -6321,6 +6321,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             includesDefaultProfile: !tabStore.isDefaultBrowserProfileDeleted,
             initialBrowserProfileID: tabStore.defaultNewSlotBrowserProfileID,
             allowsWindowSizeEditing: preferencesStore.windowSizeMode == .perWebApp,
+            windowPresets: preferencesStore.windowSizePresets,
             bookmarkFolders: tabStore.orderedBookmarkFolders,
             bookmarks: tabStore.orderedBookmarks,
             onManageBookmarks: { [weak self] in
@@ -6375,6 +6376,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             includesDefaultProfile: !tabStore.isDefaultBrowserProfileDeleted || profile.browserProfileID == nil,
             allowsBrowserProfileEditing: true,
             allowsWindowSizeEditing: preferencesStore.windowSizeMode == .perWebApp,
+            windowPresets: preferencesStore.windowSizePresets,
             attachedTo: modalHost
         ) { [weak self] value in
             Task { @MainActor [weak self] in
