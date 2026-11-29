@@ -70,7 +70,11 @@ final class SettingsInformationArchitectureTests: XCTestCase {
             let sheet = try XCTUnwrap(host.attachedSheet)
             let content = try XCTUnwrap(sheet.contentView)
             let combo = try XCTUnwrap(descendantViews(of: content).compactMap { $0 as? NSComboBox }.first)
+            if let index = combo.objectValues.firstIndex(where: { ($0 as? String) == name }) {
+                combo.selectItem(at: index)
+            }
             combo.stringValue = name
+            combo.currentEditor()?.string = name
             host.endSheet(sheet, returnCode: response)
             wait(for: [finished], timeout: 5)
             XCTAssertNil(host.attachedSheet)
