@@ -1190,7 +1190,7 @@ enum WindowPresetSaveDialog {
         let selected = originalPresets.first(where: { WindowSizePreset.nameKey($0.displayName) == key })
         // A stale dialog must not overwrite a newly created or renamed item.
         if let selected, !store.windowSizePresets.contains(selected) { return false }
-        return store.saveWindowPreset(name: name, fraction: fraction, replacingID: selected?.id)
+        return store.saveWindowPreset(name: selected?.displayName ?? name, fraction: fraction, replacingID: selected?.id)
     }
 
     static func showFailure(attachedTo window: NSWindow) {
@@ -1434,8 +1434,13 @@ private final class AppearanceSettingsViewController: NSViewController {
     }
 
     @objc private func savePresetPressed(_ sender: NSButton) {
-        guard let window = view.window, let fraction = onCaptureWindowPreset() else {
-            NSSound.beep()
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        guard let fraction = onCaptureWindowPreset() else {
+            let alert = NSAlert()
+            alert.messageText = L10n.tr("No Available Floating Window", "没有可保存的浮动窗口")
+            alert.informativeText = L10n.tr("Show FloatTabs and leave fullscreen before saving its current size.", "请先显示 FloatTabs 并退出全屏，再保存当前尺寸。")
+            alert.addButton(withTitle: L10n.tr("OK", "确定"))
+            alert.beginSheetModal(for: window)
             return
         }
         WindowPresetSaveDialog.present(attachedTo: window, store: preferencesStore, fraction: fraction)
@@ -1562,18 +1567,20 @@ private final class AppearanceSettingsViewController: NSViewController {
         fixedSizeControl.removeAllItems()
         fixedSizeControl.menu?.autoenablesItems = false
         if selectedPresetID == nil {
-            let placeholder = NSMenuItem(title: L10n.tr("Select Preset", "选择预设"), action: nil, keyEquivalent: "")
-            placeholder.isEnabled = false
-            fixedSizeControl.menu?.addItem(placeholder)
+            var title = L10n.tr("Select Preset", "选择预设")
+            while presets.contains(where: { $0.displayName == title }) { title += "…" }
+            fixedSizeControl.addItem(withTitle: title)
+            fixedSizeControl.lastItem?.isEnabled = false
         }
         for preset in presets {
-            let item = NSMenuItem(title: preset.displayName, action: nil, keyEquivalent: "")
-            item.representedObject = preset.id
-            fixedSizeControl.menu?.addItem(item)
+            fixedSizeControl.addItem(withTitle: preset.displayName)
+            fixedSizeControl.lastItem?.representedObject = preset.id
         }
         if let selectedPresetID,
            let item = fixedSizeControl.itemArray.first(where: { $0.representedObject as? String == selectedPresetID }) {
             fixedSizeControl.select(item)
+        } else if selectedPresetID == nil {
+            fixedSizeControl.selectItem(at: 0)
         }
         fixedSizeControl.isEnabled = canEdit && !presets.isEmpty
         savePresetButton.toolTip = canEdit ? nil : L10n.tr("Window preset data is unreadable.", "窗口预设数据无法读取。")

@@ -384,6 +384,21 @@ final class AppPreferencesStoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(store.windowSizePresets, WindowSizePreset.factory)
     }
 
+    func testRestoringPresetLibraryUsesExplicitEmptyAndMigratesOldBackup() throws {
+        let store = AppPreferencesStore(defaults: defaults)
+        let legacy = ViewportFraction(width: 0.5, height: 0.8)
+        store.savedCustomViewportFraction = legacy
+        let upgraded = AppPreferencesStore(defaults: defaults)
+        XCTAssertNotNil(defaults.data(forKey: AppPreferencesStore.windowSizePresetsKey))
+        XCTAssertEqual(upgraded.windowSizePresets.last?.fraction, legacy)
+        upgraded.restoreWindowSizing(followPreferredSize: true, fixedSize: nil, fixedFraction: nil,
+                                     savedCustom: legacy, presets: [])
+        XCTAssertTrue(AppPreferencesStore(defaults: defaults).windowSizePresets.isEmpty)
+        upgraded.restoreWindowSizing(followPreferredSize: true, fixedSize: nil, fixedFraction: nil,
+                                     savedCustom: legacy)
+        XCTAssertEqual(upgraded.windowSizePresets, WindowSizePreset.migrated(legacy: legacy))
+    }
+
     func testNamedPresetSnapshotAndFixedSelectionRemainIndependent() throws {
         let store = AppPreferencesStore(defaults: defaults)
         let frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)

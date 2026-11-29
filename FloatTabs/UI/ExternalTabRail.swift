@@ -5780,7 +5780,7 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
             item.isEnabled = windowSizeEditingEnabled
             windowSizeMenu.addItem(item)
         }
-        windowSizeMenu.addItem(.separator())
+        if !presets.isEmpty { windowSizeMenu.addItem(.separator()) }
         let save = NSMenuItem(
             title: L10n.tr("Save Current Size…", "保存当前尺寸…"),
             action: #selector(saveCurrentWindowSizeFromMenu(_:)),

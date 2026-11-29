@@ -175,6 +175,14 @@ final class AppPreferencesStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // Upgrade the actual legacy slot once. Leave a fresh installation
+        // lazy and never treat an existing empty library as uninitialized.
+        if defaults.object(forKey: Self.windowSizePresetsKey) == nil,
+           let data = defaults.data(forKey: Self.savedCustomViewportFractionKey),
+           let legacy = try? JSONDecoder().decode(ViewportFraction.self, from: data),
+           let migrated = try? JSONEncoder().encode(WindowSizePreset.migrated(legacy: legacy)) {
+            defaults.set(migrated, forKey: Self.windowSizePresetsKey)
+        }
     }
 
     var appearanceMode: AppAppearanceMode {
