@@ -24,12 +24,69 @@ final class SettingsInformationArchitectureTests: XCTestCase {
         let item = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == coding.id }))
         picker.select(item)
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        XCTAssertNil(store.fixedWindowPresetID, "Selecting a management target must not apply a size")
+        XCTAssertNil(store.fixedViewportFraction)
+        let apply = try XCTUnwrap(descendantViews(of: page.view).compactMap { $0 as? NSButton }.first {
+            $0.title == "Apply"
+        })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(apply.action), to: apply.target, from: apply))
+        XCTAssertEqual(store.fixedWindowPresetID, coding.id)
+        XCTAssertEqual(store.fixedViewportFraction, fraction)
+        let portrait = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == WindowSizePreset.factory[0].id }))
+        picker.select(portrait)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        XCTAssertTrue(store.renameWindowPreset(id: WindowSizePreset.factory[0].id, name: "Reading"))
+        XCTAssertEqual(picker.selectedItem?.representedObject as? String, WindowSizePreset.factory[0].id)
+        XCTAssertTrue(store.deleteWindowPreset(id: WindowSizePreset.factory[0].id))
         XCTAssertEqual(store.fixedWindowPresetID, coding.id)
         XCTAssertEqual(store.fixedViewportFraction, fraction)
         XCTAssertTrue(store.deleteWindowPreset(id: coding.id))
         XCTAssertEqual(store.fixedViewportFraction, fraction)
         XCTAssertFalse(picker.itemTitles.contains("Coding"))
-        XCTAssertNil(picker.selectedItem?.representedObject)
+    }
+
+    func testSaveWindowPresetSheetCreatesReplacesAndCancels() throws {
+        let suite = "FloatTabsTests.PresetSheet.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppPreferencesStore(defaults: defaults)
+        let first = ViewportFraction(width: 0.51, height: 0.72)
+        let second = ViewportFraction(width: 0.65, height: 0.81)
+        let host = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 480, height: 320),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.orderFrontRegardless()
+        defer {
+            if let sheet = host.attachedSheet { host.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            host.orderOut(nil)
+            host.close()
+        }
+
+        func submit(_ name: String, fraction: ViewportFraction, response: NSApplication.ModalResponse) throws {
+            let finished = expectation(description: "Preset sheet completion")
+            WindowPresetSaveDialog.present(attachedTo: host, store: store, fraction: fraction) {
+                finished.fulfill()
+            }
+            let sheet = try XCTUnwrap(host.attachedSheet)
+            let content = try XCTUnwrap(sheet.contentView)
+            let combo = try XCTUnwrap(descendantViews(of: content).compactMap { $0 as? NSComboBox }.first)
+            combo.stringValue = name
+            host.endSheet(sheet, returnCode: response)
+            wait(for: [finished], timeout: 5)
+            XCTAssertNil(host.attachedSheet)
+        }
+
+        try submit("Coding", fraction: first, response: .alertFirstButtonReturn)
+        let saved = try XCTUnwrap(store.windowSizePresets.last)
+        XCTAssertEqual(saved.name, "Coding")
+        XCTAssertEqual(saved.fraction, first)
+        try submit("Coding", fraction: second, response: .alertFirstButtonReturn)
+        XCTAssertEqual(store.windowSizePresets.last?.id, saved.id)
+        XCTAssertEqual(store.windowSizePresets.last?.fraction, second)
+        XCTAssertEqual(store.windowSizePresets.count, 4)
+        try submit("Discard", fraction: first, response: .alertSecondButtonReturn)
+        XCTAssertEqual(store.windowSizePresets.count, 4)
+        XCTAssertEqual(store.windowSizePresets.last?.fraction, second)
     }
 
     func testWebAppEditorUsesNamedDefinitionWithoutRoundingAndPreservesUnmatchedSize() throws {
