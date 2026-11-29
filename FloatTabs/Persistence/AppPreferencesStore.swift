@@ -317,12 +317,14 @@ final class AppPreferencesStore {
         if let replacingID {
             guard let index = presets.firstIndex(where: { $0.id == replacingID }),
                   !presets.contains(where: { $0.id != replacingID && WindowSizePreset.nameKey($0.displayName) == key }) else { return false }
-            presets[index].name = trimmed
+            if trimmed != presets[index].displayName { presets[index].name = trimmed }
             presets[index].standard = nil
             presets[index].fraction = fraction
         } else {
             guard !presets.contains(where: { WindowSizePreset.nameKey($0.displayName) == key }) else { return false }
-            presets.append(.init(id: UUID().uuidString, name: trimmed, standard: nil, fraction: fraction))
+            let id = WindowSizePreset.factoryID(forName: trimmed) ?? UUID().uuidString
+            guard !presets.contains(where: { $0.id == id }) else { return false }
+            presets.append(.init(id: id, name: trimmed, standard: nil, fraction: fraction))
         }
         return storeWindowPresets(presets)
     }

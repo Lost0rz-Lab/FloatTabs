@@ -4,6 +4,55 @@ import XCTest
 
 @MainActor
 final class SettingsInformationArchitectureTests: XCTestCase {
+    func testWindowPresetPickerUsesSharedListAndKeepsFixedSnapshot() throws {
+        let suite = "FloatTabsTests.SettingsPresets.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppPreferencesStore(defaults: defaults)
+        let settings = GlobalSettingsController(preferencesStore: store)
+        let page = settings.makeSettingsPage(for: .general)
+        page.loadViewIfNeeded()
+        let picker = try XCTUnwrap(descendantViews(of: page.view).compactMap { $0 as? NSPopUpButton }.first {
+            $0.itemArray.contains(where: { $0.representedObject as? String == WindowSizePreset.factory[0].id })
+        })
+        XCTAssertEqual(picker.itemTitles, WindowSizePreset.factory.map(\.displayName))
+        let fraction = ViewportFraction(width: 0.65, height: 0.8)
+        XCTAssertTrue(store.saveWindowPreset(name: "Coding", fraction: fraction))
+        let coding = try XCTUnwrap(store.windowSizePresets.last)
+        XCTAssertTrue(picker.itemTitles.contains("Coding"))
+        store.windowSizeMode = .fixed
+        let item = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == coding.id }))
+        picker.select(item)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        XCTAssertEqual(store.fixedWindowPresetID, coding.id)
+        XCTAssertEqual(store.fixedViewportFraction, fraction)
+        XCTAssertTrue(store.deleteWindowPreset(id: coding.id))
+        XCTAssertEqual(store.fixedViewportFraction, fraction)
+        XCTAssertFalse(picker.itemTitles.contains("Coding"))
+        XCTAssertNil(picker.selectedItem?.representedObject)
+    }
+
+    func testWebAppEditorUsesNamedDefinitionWithoutRoundingAndPreservesUnmatchedSize() throws {
+        let preset = WindowSizePreset(id: "named-coding", name: "Coding", standard: nil,
+                                     fraction: .init(width: 0.613, height: 0.827))
+        let rendering = WebRenderingProfile.canonicalDefault
+        let form = RenderingForm(initial: rendering, windowPresets: [preset])
+        let picker = try XCTUnwrap(descendantViews(of: form.view).compactMap { $0 as? NSPopUpButton }.first {
+            $0.itemArray.contains(where: { $0.representedObject as? String == preset.id })
+        })
+        XCTAssertEqual(form.value(), rendering.normalized())
+        let item = try XCTUnwrap(picker.itemArray.first(where: { $0.representedObject as? String == preset.id }))
+        picker.select(item)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker))
+        let applied = try XCTUnwrap(form.value())
+        XCTAssertEqual(applied.customViewportFraction, preset.fraction)
+        XCTAssertEqual(applied.windowPresetID, preset.id)
+        let changed = WindowSizePreset(id: preset.id, name: preset.name, standard: nil,
+                                      fraction: .init(width: 0.8, height: 0.8))
+        let reopened = RenderingForm(initial: applied, windowPresets: [changed])
+        XCTAssertEqual(reopened.value(), applied)
+    }
+
     func testSettingsUsesFiveConsolidatedTopLevelPages() {
         XCTAssertEqual(
             GlobalSettingsPage.allCases.map(\.title),

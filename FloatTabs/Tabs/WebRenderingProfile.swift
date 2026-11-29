@@ -290,6 +290,11 @@ struct WindowSizePreset: Codable, Equatable {
         value.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
+    static func factoryID(forName name: String) -> String? {
+        let key = nameKey(name)
+        return factoryNames.first(where: { _, names in names.contains(where: { nameKey($0) == key }) })?.key
+    }
+
     static func valid(_ items: [Self]) -> Bool {
         var ids = Set<String>()
         var names = Set<String>()

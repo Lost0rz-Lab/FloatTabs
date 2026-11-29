@@ -124,13 +124,19 @@ enum WebAppEditorController {
         attachedTo window: NSWindow,
         completion: @escaping (WebAppEditorValue?) -> Void
     ) {
+        let defaultPreset = windowPresets.first(where: { $0.id == WindowSizePreset.factory[0].id })
+            ?? windowPresets.first
+        let reference = ScreenPositioning.targetScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        let initialRendering = allowsWindowSizeEditing
+            ? (defaultPreset?.applying(to: .canonicalDefault, visibleFrame: reference) ?? .canonicalDefault)
+            : WebRenderingProfile.canonicalDefault
         presentEditor(
             title: L10n.tr("Add Web App", "添加网页应用"),
             actionTitle: L10n.tr("Add Web App", "添加网页应用"),
             initialName: "",
             initialURL: "",
             initialURLSchemeWasInferred: false,
-            initialRendering: .canonicalDefault,
+            initialRendering: initialRendering,
             initialRetention: .automatic,
             showsPrimaryRenderingControls: true,
             allowsWindowSizeEditing: allowsWindowSizeEditing,
@@ -522,7 +528,7 @@ enum WebAppEditorController {
 }
 
 @MainActor
-private final class RenderingForm: NSObject {
+final class RenderingForm: NSObject {
     let view: NSStackView
 
     private let modePopup = NSPopUpButton()
