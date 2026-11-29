@@ -350,6 +350,40 @@ final class AppPreferencesStore {
         }
     }
 
+    /// Commit the fixed size pair together; observers never see half a resize.
+    func setFixedViewport(size: CGSize, fraction: ViewportFraction?) {
+        let normalized = Self.normalizedFixedViewportSize(size)
+        defaults.set(Double(normalized.width), forKey: Self.fixedViewportWidthKey)
+        defaults.set(Double(normalized.height), forKey: Self.fixedViewportHeightKey)
+        if let fraction, let data = try? JSONEncoder().encode(fraction) {
+            defaults.set(data, forKey: Self.fixedViewportFractionKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportFractionKey)
+        }
+        NotificationCenter.default.post(name: .floatTabsFixedWindowSizeDidChange, object: self)
+    }
+
+    /// Restore the complete sizing configuration before notifying the controller.
+    func restoreWindowSizing(followPreferredSize: Bool, fixedSize: CGSize?,
+                             fixedFraction: ViewportFraction?, savedCustom: ViewportFraction?) {
+        defaults.set(followPreferredSize, forKey: Self.followPreferredSizeKey)
+        if let fixedSize {
+            let normalized = Self.normalizedFixedViewportSize(fixedSize)
+            defaults.set(Double(normalized.width), forKey: Self.fixedViewportWidthKey)
+            defaults.set(Double(normalized.height), forKey: Self.fixedViewportHeightKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportWidthKey)
+            defaults.removeObject(forKey: Self.fixedViewportHeightKey)
+        }
+        if let fixedFraction, let data = try? JSONEncoder().encode(fixedFraction) {
+            defaults.set(data, forKey: Self.fixedViewportFractionKey)
+        } else {
+            defaults.removeObject(forKey: Self.fixedViewportFractionKey)
+        }
+        savedCustomViewportFraction = savedCustom
+        NotificationCenter.default.post(name: .floatTabsWindowSizeModeDidChange, object: self)
+    }
+
     var hasStoredFixedViewportSize: Bool {
         fixedViewportFraction != nil || (defaults.object(forKey: Self.fixedViewportWidthKey) != nil
             && defaults.object(forKey: Self.fixedViewportHeightKey) != nil)

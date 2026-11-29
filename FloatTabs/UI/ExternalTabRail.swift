@@ -5770,6 +5770,7 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
             item.target = self
             item.representedObject = preset.rawValue
             item.state = preset == renderingProfile.sizePreset.presentationPreset ? .on : .off
+            item.isEnabled = windowSizeEditingEnabled
             windowSizeMenu.addItem(item)
         }
         let saved = savedCustomViewportProvider?()

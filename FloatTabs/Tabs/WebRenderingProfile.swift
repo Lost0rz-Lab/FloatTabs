@@ -52,6 +52,14 @@ enum SimpleViewportPreset: String, Codable, CaseIterable {
 
     var presentationPreset: Self { self == .medium ? .small : self }
 
+    var presetOrientation: DeviceOrientation? {
+        switch self {
+        case .small, .medium: return .portrait
+        case .wide, .large: return .landscape
+        case .custom: return nil
+        }
+    }
+
     var displayName: String {
         switch self {
         case .small, .medium: return L10n.tr("Portrait", "竖屏")
@@ -331,6 +339,9 @@ struct WebRenderingProfile: Codable, Equatable {
                 copy.customViewportFraction = nil
                 copy.viewportWidth = presetSize.width
                 copy.viewportHeight = presetSize.height
+                if let orientation = copy.sizePreset.presetOrientation {
+                    copy.orientation = orientation
+                }
             }
         }
 
@@ -361,7 +372,7 @@ struct WebRenderingProfile: Codable, Equatable {
         if let size = preset.size {
             copy.viewportWidth = size.width
             copy.viewportHeight = size.height
-            copy.orientation = size.width > size.height ? .landscape : .portrait
+            copy.orientation = preset.presetOrientation ?? copy.orientation
         }
         return copy.normalized()
     }

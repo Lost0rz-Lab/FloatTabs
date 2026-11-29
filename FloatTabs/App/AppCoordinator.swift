@@ -893,7 +893,6 @@ final class AppCoordinator {
             throw FloatTabsBackupError.restoreFailed
         }
 
-        preferencesStore.followPreferredSize = imported.globalPreferences.followPreferredSize
         preferencesStore.appearanceMode = imported.globalPreferences.appearanceMode
         if let appLanguage = imported.globalPreferences.appLanguage {
             preferencesStore.appLanguage = appLanguage
@@ -914,12 +913,19 @@ final class AppCoordinator {
             imported.globalPreferences,
             to: preferencesStore
         )
+        let fixedSize: CGSize?
         if let width = imported.globalPreferences.fixedViewportWidth,
            let height = imported.globalPreferences.fixedViewportHeight {
-            preferencesStore.fixedViewportSize = CGSize(width: width, height: height)
+            fixedSize = CGSize(width: width, height: height)
+        } else {
+            fixedSize = nil
         }
-        preferencesStore.fixedViewportFraction = imported.globalPreferences.fixedViewportFraction
-        preferencesStore.savedCustomViewportFraction = imported.globalPreferences.savedCustomViewportFraction
+        preferencesStore.restoreWindowSizing(
+            followPreferredSize: imported.globalPreferences.followPreferredSize,
+            fixedSize: fixedSize,
+            fixedFraction: imported.globalPreferences.fixedViewportFraction,
+            savedCustom: imported.globalPreferences.savedCustomViewportFraction
+        )
         if let isTabRailCollapsed = imported.globalPreferences.isTabRailCollapsed {
             preferencesStore.isTabRailCollapsed = isTabRailCollapsed
             panelController.applyRestoredRailCollapse(isTabRailCollapsed)

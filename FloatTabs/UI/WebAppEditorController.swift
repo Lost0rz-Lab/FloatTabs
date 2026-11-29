@@ -525,6 +525,7 @@ private final class RenderingForm: NSObject {
     private let sizingReferenceFrame: NSRect
     private let initialSizeFields: CGSize
     private var sizingSelectionChanged = false
+    private var sizeFieldsUsePoints = false
     private let allowsWindowSizeEditing: Bool
     private let widthField = NSTextField()
     private let heightField = NSTextField()
@@ -560,6 +561,7 @@ private final class RenderingForm: NSObject {
             width: initialFraction.width * 100, height: initialFraction.height * 100
         )
         self.initialSizeFields = CGSize(width: initialSize.width.rounded(), height: initialSize.height.rounded())
+        self.sizeFieldsUsePoints = rendering.devicePresetID != nil
 
         modePopup.addItems(withTitles: WebsiteMode.allCases.map(\.displayName))
         if let index = WebsiteMode.allCases.firstIndex(of: rendering.websiteMode) {
@@ -753,16 +755,18 @@ private final class RenderingForm: NSObject {
         )
         if !preserveInitialSizing {
             preset = selectedPreset
-            orientation = selectedOrientation
             if let presetSize = preset.size {
+                orientation = preset.presetOrientation ?? selectedOrientation
                 size = presetSize
             } else {
                 guard let parsed = parsedCustomSize() else { return nil }
                 if selectedDevicePreset() != nil {
                     size = parsed
+                    orientation = selectedOrientation
                 } else {
                     customFraction = ViewportFraction(width: parsed.width / 100, height: parsed.height / 100)
                     size = ScreenPositioning.responsiveViewport(preset: .custom, custom: customFraction, legacySize: initialRendering.viewportSize, visibleFrame: sizingReferenceFrame)
+                    orientation = size.width > size.height ? .landscape : .portrait
                 }
             }
         } else {
@@ -885,7 +889,8 @@ private final class RenderingForm: NSObject {
             let fraction = ViewportFraction(viewport: ScreenPositioning.responsiveViewport(preset: preset, legacySize: size, visibleFrame: sizingReferenceFrame), visibleFrame: sizingReferenceFrame)
             setSizeFields(CGSize(width: fraction.width * 100, height: fraction.height * 100))
             devicePopup.selectItem(at: 0)
-            selectOrientation(size.width > size.height ? .landscape : .portrait)
+            sizeFieldsUsePoints = false
+            selectOrientation(preset.presetOrientation ?? .portrait)
         }
         updateCustomFieldEditability()
     }
@@ -903,10 +908,12 @@ private final class RenderingForm: NSObject {
         selectSimplePreset(.custom)
         if let device = selectedDevicePreset() {
             setSizeFields(device.size(for: orientation))
-        } else {
+            sizeFieldsUsePoints = true
+        } else if sizeFieldsUsePoints {
             let oldSize = CGSize(width: CGFloat(widthField.doubleValue), height: CGFloat(heightField.doubleValue))
             let fraction = ViewportFraction(viewport: oldSize, visibleFrame: sizingReferenceFrame)
             setSizeFields(CGSize(width: fraction.width * 100, height: fraction.height * 100))
+            sizeFieldsUsePoints = false
         }
         updateCustomFieldEditability()
     }
@@ -918,7 +925,15 @@ private final class RenderingForm: NSObject {
         if let device = selectedDevicePreset() {
             setSizeFields(device.size(for: orientation))
         } else if let current = parsedCustomSize() {
-            setSizeFields(CGSize(width: current.height, height: current.width))
+            let currentViewport = ScreenPositioning.responsiveViewport(
+                preset: .custom,
+                custom: ViewportFraction(width: current.width / 100, height: current.height / 100),
+                legacySize: initialRendering.viewportSize, visibleFrame: sizingReferenceFrame
+            )
+            let needsSwap = (currentViewport.width > currentViewport.height) != (orientation == .landscape)
+            let rotated = needsSwap ? CGSize(width: currentViewport.height, height: currentViewport.width) : currentViewport
+            let fraction = ViewportFraction(viewport: rotated, visibleFrame: sizingReferenceFrame)
+            setSizeFields(CGSize(width: fraction.width * 100, height: fraction.height * 100))
         }
         updateCustomFieldEditability()
     }
