@@ -433,6 +433,17 @@ final class AppPreferencesStoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(store.saveWindowPreset(name: "New", fraction: .init(width: 0.5, height: 0.5)))
         XCTAssertFalse(store.resetFactoryWindowPresets())
         XCTAssertEqual(defaults.data(forKey: AppPreferencesStore.windowSizePresetsKey), invalid)
+        let frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        store.applyFixedWindowPreset(WindowSizePreset.factory[1], visibleFrame: frame)
+        let fixedSize = store.fixedViewportSize
+        let fixedID = store.fixedWindowPresetID
+        XCTAssertTrue(store.recoverUnreadableWindowPresets())
+        XCTAssertEqual(store.windowSizePresets, WindowSizePreset.factory)
+        XCTAssertEqual(store.fixedViewportSize, fixedSize)
+        XCTAssertEqual(store.fixedWindowPresetID, fixedID)
+        XCTAssertEqual(defaults.array(forKey: AppPreferencesStore.unreadableWindowPresetsRecoveryKey) as? [Data], [invalid])
+        XCTAssertFalse(store.recoverUnreadableWindowPresets(), "Recovery must not replace a readable library")
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).windowSizePresets, WindowSizePreset.factory)
     }
 
     func testSaveDialogRejectsEmptyAndStaleNamesAndUsesStableIdentity() throws {
