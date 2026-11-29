@@ -40,7 +40,7 @@ final class BrowserProfileDuplicateTests: XCTestCase {
             menu.items.filter { !$0.isSeparatorItem }.map(\.title),
             [
                 "Return to Home", "Reload", "Save to Bookmarks…",
-                "Website Mode", "Window Size", "Zoom", "Profile",
+                "Website Mode", "Window Size", "Zoom", "Profile", "Move to Group",
                 "Runtime Retention", "Background Media",
                 "Edit Web App…", "Remove Web App…",
             ]

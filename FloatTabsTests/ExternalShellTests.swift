@@ -1120,7 +1120,7 @@ final class ExternalShellTests: XCTestCase {
             actionTitles,
             [
                 "Return to Home", "Reload", "Save to Bookmarks…",
-                "Website Mode", "Window Size", "Zoom", "Profile",
+                "Website Mode", "Window Size", "Zoom", "Profile", "Move to Group",
                 "Runtime Retention", "Background Media",
                 "Edit Web App…", "Remove Web App…",
             ]
@@ -1134,6 +1134,11 @@ final class ExternalShellTests: XCTestCase {
             menu.item(withTitle: "Window Size")?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.title),
             ["Portrait", "Landscape", "Large", "Custom", "Save Current Size as Custom"]
         )
+        let groupMenu = try! XCTUnwrap(menu.item(withTitle: "Move to Group")?.submenu)
+        XCTAssertEqual(groupMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "New Group & Move…"])
+        XCTAssertEqual(groupMenu.item(withTitle: "Default")?.state, .on)
+        XCTAssertEqual(groupMenu.item(withTitle: "Default")?.isEnabled, false)
+        XCTAssertEqual(groupMenu.item(withTitle: "New Group & Move…")?.isEnabled, true)
         let zoomItems = try! XCTUnwrap(menu.item(withTitle: "Zoom")?.submenu?.items)
         XCTAssertEqual(zoomItems[0].title, "Zoom In")
         assertShortcut(zoomItems[0], matches: .zoomIn)
