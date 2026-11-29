@@ -3671,11 +3671,9 @@ final class PanelController: NSObject, NSWindowDelegate {
                 applySharedFixedViewport(resolvedFixedViewport(), animated: panel.isVisible)
             } else {
                 let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
-                if let visible = sizingVisibleFrame {
-                    preferencesStore.fixedViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visible)
-                } else {
-                    preferencesStore.fixedViewportSize = viewport
-                }
+                preferencesStore.setFixedViewport(size: viewport, fraction: sizingVisibleFrame.map {
+                    ViewportFraction(viewport: viewport, visibleFrame: $0)
+                })
             }
         }
     }
@@ -6823,11 +6821,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             applySharedFixedViewport(resolvedFixedViewport(), animated: false)
         } else {
             let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
-            if let visible = sizingVisibleFrame {
-                preferencesStore.fixedViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visible)
-            } else {
-                preferencesStore.fixedViewportSize = viewport
-            }
+            preferencesStore.setFixedViewport(size: viewport, fraction: sizingVisibleFrame.map {
+                ViewportFraction(viewport: viewport, visibleFrame: $0)
+            })
         }
     }
 

@@ -860,6 +860,7 @@ final class AppCoordinator {
                 fixedViewportWidth: Double(preferencesStore.fixedViewportSize.width),
                 fixedViewportHeight: Double(preferencesStore.fixedViewportSize.height),
                 fixedViewportFraction: preferencesStore.fixedViewportFraction,
+                fixedViewportPreset: preferencesStore.hasStoredFixedViewportSize ? preferencesStore.fixedViewportPreset : nil,
                 savedCustomViewportFraction: preferencesStore.savedCustomViewportFraction,
                 isTabRailCollapsed: preferencesStore.isTabRailCollapsed,
                 menuBarDisplayMode: preferencesStore.menuBarDisplayMode,
@@ -924,7 +925,8 @@ final class AppCoordinator {
             followPreferredSize: imported.globalPreferences.followPreferredSize,
             fixedSize: fixedSize,
             fixedFraction: imported.globalPreferences.fixedViewportFraction,
-            savedCustom: imported.globalPreferences.savedCustomViewportFraction
+            savedCustom: imported.globalPreferences.savedCustomViewportFraction,
+            fixedPreset: imported.globalPreferences.fixedViewportPreset
         )
         if let isTabRailCollapsed = imported.globalPreferences.isTabRailCollapsed {
             preferencesStore.isTabRailCollapsed = isTabRailCollapsed

@@ -1210,10 +1210,12 @@ final class ExternalShellTests: XCTestCase {
         controller.debugTargetVisibleFrameOverride = NSRect(x: 0, y: 0, width: 1920, height: 1080)
         controller.showFloatTabs()
         let frame = controller.debugPanelFrame
+        let beforeSave = try XCTUnwrap(store.activeProfile?.renderingProfile)
         let menu = try XCTUnwrap(controller.debugWindowSizeMenu(for: first.id))
         let save = try XCTUnwrap(menu.item(withTitle: "Save Current Size as Custom"))
         menu.performActionForItem(at: menu.index(of: save))
         let fraction = try XCTUnwrap(preferences.savedCustomViewportFraction)
+        XCTAssertEqual(store.activeProfile?.renderingProfile, beforeSave, "Saving must not change the current app's preset")
         XCTAssertEqual(AppPreferencesStore(defaults: defaults).savedCustomViewportFraction, fraction)
         let otherMenu = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
         let custom = try XCTUnwrap(otherMenu.item(withTitle: "Custom"))
@@ -1227,6 +1229,33 @@ final class ExternalShellTests: XCTestCase {
         XCTAssertEqual(updated.renderingProfile.websiteMode, other.renderingProfile.websiteMode)
         XCTAssertEqual(updated.renderingProfile.zoom, other.renderingProfile.zoom)
         XCTAssertEqual(preferences.savedCustomViewportFraction, fraction)
+
+        // Overwrite the template, but an app that already copied the previous
+        // template must retain its own dimensions until explicitly reapplied.
+        let replacement = ViewportFraction(width: 0.65, height: 0.60)
+        preferences.savedCustomViewportFraction = replacement
+        XCTAssertTrue(store.select(id: other.id))
+        let expected = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
+            legacySize: updated.renderingProfile.viewportSize,
+            visibleFrame: NSRect(x: 0, y: 0, width: 1920, height: 1080))
+        let actual = PanelMetrics.viewportSize(forPanelSize: controller.debugPanelFrame.size)
+        XCTAssertEqual(actual.width, expected.width, accuracy: 1)
+        XCTAssertEqual(actual.height, expected.height, accuracy: 1)
+        let displayB = NSRect(x: 1920, y: 0, width: 2560, height: 1440)
+        controller.hideFloatTabs()
+        controller.debugTargetVisibleFrameOverride = displayB
+        controller.showFloatTabs()
+        let moved = PanelMetrics.viewportSize(forPanelSize: controller.debugPanelFrame.size)
+        let expectedMoved = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
+            legacySize: updated.renderingProfile.viewportSize, visibleFrame: displayB)
+        XCTAssertEqual(moved.width, expectedMoved.width, accuracy: 1)
+        XCTAssertEqual(moved.height, expectedMoved.height, accuracy: 1)
+        let reapply = try XCTUnwrap(controller.debugWindowSizeMenu(for: other.id))
+        let currentCustom = try XCTUnwrap(reapply.item(withTitle: "Custom"))
+        reapply.performActionForItem(at: reapply.index(of: currentCustom))
+        XCTAssertEqual(store.activeProfile?.renderingProfile.customViewportFraction, replacement)
+        XCTAssertEqual(preferences.savedCustomViewportFraction, replacement)
+        controller.hideFloatTabs()
     }
 
     func testFixedWindowModeDisablesPerTabWindowSizeMenu() {

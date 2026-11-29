@@ -5803,8 +5803,8 @@ final class ExternalWebAppTabView: NSView, RailHoverInteractionOwner {
         windowSize.toolTip = windowSizeEditingEnabled
             ? nil
             : L10n.tr(
-                "Window size is fixed globally in Settings → General.",
-                "已在“设置 → 通用”中开启全局固定窗口尺寸。"
+                "Per-tab sizing is unavailable in Fixed mode or during fullscreen.",
+                "固定尺寸模式或全屏期间不可调整单个标签页尺寸。"
             )
         menu.addItem(windowSize)
 
