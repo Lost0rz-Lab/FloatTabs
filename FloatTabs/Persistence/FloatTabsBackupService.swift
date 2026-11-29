@@ -16,6 +16,8 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
     let fixedViewportFraction: ViewportFraction?
     let fixedViewportPreset: SimpleViewportPreset?
     let savedCustomViewportFraction: ViewportFraction?
+    let windowSizePresets: [WindowSizePreset]?
+    let fixedWindowPresetID: String?
     let isTabRailCollapsed: Bool?
     let menuBarDisplayMode: MenuBarDisplayMode?
     let attentionStyle: TabAttentionStyle?
@@ -72,6 +74,8 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
         fixedViewportFraction: ViewportFraction? = nil,
         fixedViewportPreset: SimpleViewportPreset? = nil,
         savedCustomViewportFraction: ViewportFraction? = nil,
+        windowSizePresets: [WindowSizePreset]? = nil,
+        fixedWindowPresetID: String? = nil,
         isTabRailCollapsed: Bool? = nil,
         menuBarDisplayMode: MenuBarDisplayMode? = nil,
         attentionStyle: TabAttentionStyle? = nil,
@@ -91,6 +95,8 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
         self.fixedViewportFraction = fixedViewportFraction
         self.fixedViewportPreset = fixedViewportPreset
         self.savedCustomViewportFraction = savedCustomViewportFraction
+        self.windowSizePresets = windowSizePresets
+        self.fixedWindowPresetID = fixedWindowPresetID
         self.isTabRailCollapsed = isTabRailCollapsed
         self.menuBarDisplayMode = menuBarDisplayMode
         self.attentionStyle = attentionStyle
@@ -283,6 +289,9 @@ struct FloatTabsBackupService {
         }
 
         let document = try decoder.decode(FloatTabsBackupDocument.self, from: data)
+        if let presets = document.globalPreferences.windowSizePresets, !WindowSizePreset.valid(presets) {
+            throw FloatTabsBackupError.restoreFailed
+        }
         let normalizedState = try document.webAppState.sanitizedForUse()
         return FloatTabsBackupDocument(
             schemaVersion: FloatTabsBackupDocument.currentSchemaVersion,
