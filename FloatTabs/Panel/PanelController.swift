@@ -3345,6 +3345,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         rootView.webPanelContainerView.debugTriggerRestoringReload()
     }
 
+    func debugWindowSizeMenu(for id: UUID) -> NSMenu? {
+        rootView.externalControlZoneView.tabView(for: id)?
+            .makeContextMenu().items.first(where: { $0.title == L10n.tr("Window Size", "窗口尺寸") })?.submenu
+    }
+
     var debugPanelFrame: NSRect {
         panel.frame
     }
