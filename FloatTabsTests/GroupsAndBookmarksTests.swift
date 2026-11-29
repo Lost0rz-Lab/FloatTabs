@@ -304,7 +304,8 @@ final class GroupsAndBookmarksTests: XCTestCase {
 
     func testTabContextMenuIncludesMoveToGroupSubmenuWhenMultipleGroupsExist() throws {
         let groupB = UUID()
-        let tab = ExternalWebAppTabView(slotID: UUID())
+        let slotID = UUID()
+        let tab = ExternalWebAppTabView(slotID: slotID)
         tab.update(
             profile: WebAppProfile(
                 groupID: nil,
@@ -357,9 +358,20 @@ final class GroupsAndBookmarksTests: XCTestCase {
         let create = try XCTUnwrap(submenu.item(withTitle: "New Group & Move…"))
         XCTAssertTrue(create.isEnabled)
         submenu.performActionForItem(at: submenu.index(of: create))
-        XCTAssertNotNil(movedSlot)
-        XCTAssertEqual(createdFor, movedSlot)
+        XCTAssertEqual(movedSlot, slotID)
+        XCTAssertEqual(createdFor, slotID)
         XCTAssertNotNil(menu.item(withTitle: "Save to Bookmarks…"))
+        tab.setGroupMenuSnapshot(options: [
+            WebAppGroupMenuOption(id: nil, name: "Default", borderTheme: nil,
+                customBorderColorHex: nil, isDefault: true, isActive: true, slotCount: 1)
+        ])
+        let defaultOnly = try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Move to Group")?.submenu)
+        XCTAssertEqual(defaultOnly.items.filter { !$0.isSeparatorItem }.map(\.title), ["Default", "New Group & Move…"])
+        let firstGroup = try XCTUnwrap(defaultOnly.item(withTitle: "New Group & Move…"))
+        XCTAssertTrue(firstGroup.isEnabled)
+        createdFor = nil
+        defaultOnly.performActionForItem(at: defaultOnly.index(of: firstGroup))
+        XCTAssertEqual(createdFor, slotID)
         tab.setGroupMenuSnapshot(options: [])
         let onlyCreate = try XCTUnwrap(tab.makeContextMenu().item(withTitle: "Move to Group")?.submenu)
         XCTAssertEqual(onlyCreate.items.map(\.title), ["New Group & Move…"])
