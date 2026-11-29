@@ -138,6 +138,7 @@ final class AppPreferencesStore {
     static let fixedViewportFractionKey = "FloatTabs.fixedViewportFraction"
     static let fixedViewportPresetKey = "FloatTabs.fixedViewportPreset"
     static let windowSizePresetsKey = "FloatTabs.windowSizePresets.v1"
+    static let unreadableWindowPresetsRecoveryKey = "FloatTabs.windowSizePresets.recovery"
     static let fixedWindowPresetIDKey = "FloatTabs.fixedWindowPresetID"
     static let savedCustomViewportFractionKey = "FloatTabs.savedCustomViewportFraction"
     static let menuBarDisplayModeKey = "FloatTabs.menuBarDisplayMode"
@@ -361,6 +362,18 @@ final class AppPreferencesStore {
         let factory = WindowSizePreset.factory
         let custom = presets.filter { item in !factory.contains(where: { $0.id == item.id }) }
         return storeWindowPresets(factory + custom)
+    }
+
+    /// Only called after explicit user confirmation. Preserve the unreadable
+    /// payload separately; neither applied window snapshots nor other preferences change.
+    @discardableResult
+    func recoverUnreadableWindowPresets() -> Bool {
+        guard !canEditWindowPresets,
+              let raw = defaults.object(forKey: Self.windowSizePresetsKey) else { return false }
+        var archive = defaults.array(forKey: Self.unreadableWindowPresetsRecoveryKey) ?? []
+        archive.append(raw)
+        defaults.set(archive, forKey: Self.unreadableWindowPresetsRecoveryKey)
+        return storeWindowPresets(WindowSizePreset.factory)
     }
 
     var fixedWindowPresetID: String? { defaults.string(forKey: Self.fixedWindowPresetIDKey) }
