@@ -1,0 +1,823 @@
+{
+  "contract": "EG_CI_CAPABILITIES_V2",
+  "mode": "lightweight",
+  "adapter": "swift-xcode",
+  "adapter_options": {
+    "root": ".",
+    "project": "FloatTabs.xcodeproj",
+    "scheme": "FloatTabs",
+    "test_target": "FloatTabsTests"
+  },
+  "documentation_paths": [
+    "README.md",
+    "docs/**",
+    ".github/ISSUE_TEMPLATE/**",
+    "tools/benchmark/README.md"
+  ],
+  "classification": {
+    "DOCUMENTATION": [
+      "docs/architecture/FloatTabs_Adaptive_Lifecycle_Restore_Contract_V1.md",
+      "docs/architecture/FloatTabs_Adaptive_Lifecycle_Restore_Contract_V2.md",
+      "docs/architecture/FloatTabs_Native_Completion_Notification_Reliability_Rich_Preview_Contract_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Memory_Contract_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Memory_Contract_V2.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Memory_Contract_V3.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Memory_Contract_V4.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Memory_Contract_V5.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Memory_Contract_V6.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Phase4_Automatic_Runtime_Budget_Policy_Plan_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Phase6_Perceived_Fast_Restore_Implementation_Contract_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Phase7_Automatic_Lifecycle_Implementation_Contract_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Phase8_Adaptive_Memory_Budget_Implementation_Contract_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Phase8_Pressure_Efficiency_Rescope_Contract_V1.md",
+      "docs/architecture/FloatTabs_Runtime_Lifecycle_Policy_V7.md",
+      "docs/architecture/FloatTabs_Technical_Architecture_v1.2.md",
+      "docs/architecture/Stage_1_Interaction_Baseline.md",
+      "docs/architecture/archive/FloatTabs_Runtime_Lifecycle_Memory_Contract_V6_Pre_WP2_2026-11-02.md",
+      "docs/architecture/archive/FloatTabs_Runtime_Lifecycle_Phase8_Pressure_Efficiency_Rescope_Contract_V1_Pre_WP2_2026-11-02.md",
+      "docs/architecture/archive/FloatTabs_Technical_Architecture_v1.2.md",
+      "docs/architecture/archive/Stage_1_Interaction_Baseline.md",
+      "docs/diagnostics/FT-DIAG-001-architecture-audit.md",
+      "docs/diagnostics/archive/FT-DIAG-001-architecture-audit.md",
+      "docs/product/FloatTabs_Browser_Profiles_Contract_V1.md",
+      "docs/product/FloatTabs_ChatGPT_Attention_Contract_V1.md",
+      "docs/product/FloatTabs_MenuBar_Attention_Contract_V1.md",
+      "docs/product/FloatTabs_Product_Development_Spec_v0.5.md",
+      "docs/product/FloatTabs_Runtime_Diagnostics_Contract_V1.md",
+      "docs/product/FloatTabs_Stage_5_Residency_Policy.md",
+      "docs/product/FloatTabs_v0.1.0_Release_Baseline.md",
+      "docs/product/archive/FloatTabs_Browser_Profiles_Contract_V1.md",
+      "docs/product/archive/FloatTabs_ChatGPT_Attention_Contract_V1.md",
+      "docs/product/archive/FloatTabs_Product_Development_Spec_v0.5.md",
+      "docs/product/archive/FloatTabs_Stage_5_Residency_Policy.md"
+    ],
+    "BUILD_CONFIG": [
+      ".gitignore",
+      "FloatTabs/Info.plist",
+      "FloatTabs/FloatTabs.entitlements",
+      "FloatTabs/Resources/**",
+      "FloatTabs.xcodeproj/xcshareddata/xcschemes/**",
+      "docs/uiux/**/*.html",
+      "docs/uiux/**/*.png"
+    ],
+    "GOVERNANCE_CONTRACT": [
+      "tools/ci/xctest-target-inventory.json"
+    ]
+  },
+  "tests": [
+    {
+      "id": "swift-runtime",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AppCoordinator.swift",
+        "FloatTabs/Web/SlotLifecycleCoordinator.swift",
+        "FloatTabs/Web/SlotNavigationObserver.swift",
+        "FloatTabs/Web/WebViewContainer.swift",
+        "FloatTabs/Web/WebViewFactory.swift",
+        "FloatTabs/Web/WebViewPool.swift",
+        "FloatTabsTests/WebAttentionLifecycleTests.swift",
+        "FloatTabsTests/WebViewFactoryTests.swift",
+        "FloatTabsTests/WebViewPoolTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/WebViewFactoryTests",
+        "--only-testing",
+        "FloatTabsTests/WebViewPoolTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-runtime-swift-attention",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AppCoordinator.swift",
+        "FloatTabs/Web/ChatGPTAdapter.swift",
+        "FloatTabs/Web/ChatGPTAttentionBridge.swift",
+        "FloatTabs/Web/SlotLifecycleCoordinator.swift",
+        "FloatTabs/Web/SlotNavigationObserver.swift",
+        "FloatTabs/Web/UniversalWebActivityBridge.swift",
+        "FloatTabs/Web/WebAttentionCoordinator.swift",
+        "FloatTabs/Web/WebViewContainer.swift",
+        "FloatTabs/Web/WebViewFactory.swift",
+        "FloatTabs/Web/WebViewPool.swift",
+        "FloatTabsTests/ChatGPTAttentionBridgeTests.swift",
+        "FloatTabsTests/ChatGPTGenerationDetectorTests.swift",
+        "FloatTabsTests/UniversalWebActivityBridgeTests.swift",
+        "FloatTabsTests/WebAttentionCoordinatorTests.swift",
+        "FloatTabsTests/WebAttentionLifecycleTests.swift",
+        "FloatTabsTests/WebViewFactoryTests.swift",
+        "FloatTabsTests/WebViewPoolTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/WebAttentionLifecycleTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-attention",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AppCoordinator.swift",
+        "FloatTabs/Web/ChatGPTAdapter.swift",
+        "FloatTabs/Web/ChatGPTAttentionBridge.swift",
+        "FloatTabs/Web/UniversalWebActivityBridge.swift",
+        "FloatTabs/Web/WebAttentionCoordinator.swift",
+        "FloatTabsTests/ChatGPTAttentionBridgeTests.swift",
+        "FloatTabsTests/ChatGPTGenerationDetectorTests.swift",
+        "FloatTabsTests/UniversalWebActivityBridgeTests.swift",
+        "FloatTabsTests/WebAttentionCoordinatorTests.swift",
+        "FloatTabsTests/WebAttentionLifecycleTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/ChatGPTAttentionBridgeTests",
+        "--only-testing",
+        "FloatTabsTests/ChatGPTGenerationDetectorTests",
+        "--only-testing",
+        "FloatTabsTests/UniversalWebActivityBridgeTests",
+        "--only-testing",
+        "FloatTabsTests/WebAttentionCoordinatorTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-responses",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AttentionSound*.swift",
+        "FloatTabs/App/ChatGPTCompletionNotificationCoordinator.swift",
+        "FloatTabs/Panel/AttentionPresentation.swift",
+        "FloatTabs/Panel/WebAttentionRouting.swift",
+        "FloatTabs/Persistence/UnreadResponseStore.swift",
+        "FloatTabs/Web/ChatGPTResponseBridge.swift",
+        "FloatTabs/Web/ChatGPTResponseExtraction.swift",
+        "FloatTabs/Web/ChatGPTUnreadResponseCoordinator.swift",
+        "FloatTabsTests/AttentionSoundTests.swift",
+        "FloatTabsTests/ChatGPTCompletionNotificationTests.swift",
+        "FloatTabsTests/ChatGPTResponseBridgeTests.swift",
+        "FloatTabsTests/ChatGPTResponseExtractionTests.swift",
+        "FloatTabsTests/UnreadResponseTests.swift",
+        "FloatTabsTests/WebAttentionIndicatorTests.swift",
+        "FloatTabsTests/WebAttentionPresentationTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/AttentionSoundTests",
+        "--only-testing",
+        "FloatTabsTests/ChatGPTCompletionNotificationTests",
+        "--only-testing",
+        "FloatTabsTests/ChatGPTResponseBridgeTests",
+        "--only-testing",
+        "FloatTabsTests/ChatGPTResponseExtractionTests",
+        "--only-testing",
+        "FloatTabsTests/UnreadResponseTests",
+        "--only-testing",
+        "FloatTabsTests/WebAttentionPresentationTests"
+      ],
+      "timeout_minutes": 35,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-responses-swift-ui",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AttentionSound*.swift",
+        "FloatTabs/App/ChatGPTCompletionNotificationCoordinator.swift",
+        "FloatTabs/Panel/AttentionPresentation.swift",
+        "FloatTabs/Panel/WebAttentionRouting.swift",
+        "FloatTabs/Persistence/UnreadResponseStore.swift",
+        "FloatTabs/UI/**",
+        "FloatTabs/Web/ChatGPTResponseBridge.swift",
+        "FloatTabs/Web/ChatGPTResponseExtraction.swift",
+        "FloatTabs/Web/ChatGPTUnreadResponseCoordinator.swift",
+        "FloatTabs/Web/WebViewFactory.swift",
+        "FloatTabsTests/AttentionSoundTests.swift",
+        "FloatTabsTests/ChatGPTCompletionNotificationTests.swift",
+        "FloatTabsTests/ChatGPTResponseBridgeTests.swift",
+        "FloatTabsTests/ChatGPTResponseExtractionTests.swift",
+        "FloatTabsTests/SettingsInformationArchitectureTests.swift",
+        "FloatTabsTests/UnreadResponseTests.swift",
+        "FloatTabsTests/WebAttentionIndicatorTests.swift",
+        "FloatTabsTests/WebAttentionPresentationTests.swift",
+        "FloatTabsTests/WebsiteLayoutGeometryRegressionTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/WebAttentionIndicatorTests"
+      ],
+      "timeout_minutes": 35,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-profile-data",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/Persistence/**",
+        "FloatTabs/Tabs/**",
+        "FloatTabs/UI/GlobalSettingsController.swift",
+        "FloatTabs/Web/BrowserProfileDataStoreProvider.swift",
+        "FloatTabsTests/*BrowserProfile*.swift",
+        "FloatTabsTests/AppPreferencesStoreTests.swift",
+        "FloatTabsTests/FloatTabsBackupServiceTests.swift",
+        "FloatTabsTests/GroupsAndBookmarksTests.swift",
+        "FloatTabsTests/ProfileRepositoryTests.swift",
+        "FloatTabsTests/TabStoreTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/AppPreferencesStoreTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfileAddTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfileBackupTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfileDataStoreProviderTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfileDuplicateTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfilePersistenceTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfileSettingsTests",
+        "--only-testing",
+        "FloatTabsTests/BrowserProfileSwitchTests",
+        "--only-testing",
+        "FloatTabsTests/FloatTabsBackupServiceTests",
+        "--only-testing",
+        "FloatTabsTests/ProfileRepositoryTests",
+        "--only-testing",
+        "FloatTabsTests/TabStorePersistenceFailureTests",
+        "--only-testing",
+        "FloatTabsTests/TabStoreTests",
+        "--only-testing",
+        "FloatTabsTests/WebAppURLTests",
+        "--only-testing",
+        "FloatTabsTests/WebRenderingProfileTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-profile-data-swift-ui",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/Persistence/**",
+        "FloatTabs/Tabs/**",
+        "FloatTabs/UI/**",
+        "FloatTabs/UI/GlobalSettingsController.swift",
+        "FloatTabs/Web/BrowserProfileDataStoreProvider.swift",
+        "FloatTabs/Web/WebViewFactory.swift",
+        "FloatTabsTests/*BrowserProfile*.swift",
+        "FloatTabsTests/AppPreferencesStoreTests.swift",
+        "FloatTabsTests/FloatTabsBackupServiceTests.swift",
+        "FloatTabsTests/GroupsAndBookmarksTests.swift",
+        "FloatTabsTests/ProfileRepositoryTests.swift",
+        "FloatTabsTests/SettingsInformationArchitectureTests.swift",
+        "FloatTabsTests/TabStoreTests.swift",
+        "FloatTabsTests/WebAttentionIndicatorTests.swift",
+        "FloatTabsTests/WebsiteLayoutGeometryRegressionTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/GroupsAndBookmarksTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-focus",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AppCoordinator.swift",
+        "FloatTabs/Hotkeys/**",
+        "FloatTabs/Web/GenericWebAdapter.swift",
+        "FloatTabs/Web/PopupCoordinator.swift",
+        "FloatTabs/Web/SlotNavigationObserver.swift",
+        "FloatTabs/Web/WebFocusRouter.swift",
+        "FloatTabs/Web/WebNavigationCoordinator.swift",
+        "FloatTabs/Web/WebSiteAdapter.swift",
+        "FloatTabs/Web/WebSiteAdapterRegistry.swift",
+        "FloatTabsTests/AppCommandControllerTests.swift",
+        "FloatTabsTests/WebFocusAdapterTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/AppCommandControllerTests",
+        "--only-testing",
+        "FloatTabsTests/WebFocusAdapterTests"
+      ],
+      "timeout_minutes": 35,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-panel",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AppDelegate.swift",
+        "FloatTabs/App/FloatTabsApp.swift",
+        "FloatTabs/MenuBar/**",
+        "FloatTabs/Panel/**",
+        "FloatTabs/Web/WebViewContainer.swift",
+        "FloatTabsTests/AppCommandControllerTests.swift",
+        "FloatTabsTests/ExternalShellTests.swift",
+        "FloatTabsTests/FaviconRecoveryTests.swift",
+        "FloatTabsTests/ScreenPositioningTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/ExternalShellTests",
+        "--only-testing",
+        "FloatTabsTests/FaviconRecoveryTests",
+        "--only-testing",
+        "FloatTabsTests/FloatingPanelResizePolicyTests",
+        "--only-testing",
+        "FloatTabsTests/FullscreenRestoreCompletionTests",
+        "--only-testing",
+        "FloatTabsTests/PanelFrameStoreTests",
+        "--only-testing",
+        "FloatTabsTests/PanelMetricsTests",
+        "--only-testing",
+        "FloatTabsTests/PanelMovementHitTestingTests",
+        "--only-testing",
+        "FloatTabsTests/PanelRootViewLayoutTests",
+        "--only-testing",
+        "FloatTabsTests/ScreenPositioningTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-ui",
+      "tier": "V1",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/UI/**",
+        "FloatTabs/Web/WebViewFactory.swift",
+        "FloatTabsTests/SettingsInformationArchitectureTests.swift",
+        "FloatTabsTests/WebAttentionIndicatorTests.swift",
+        "FloatTabsTests/WebsiteLayoutGeometryRegressionTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/SettingsInformationArchitectureTests",
+        "--only-testing",
+        "FloatTabsTests/WebsiteLayoutGeometryRegressionTests"
+      ],
+      "timeout_minutes": 25,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-diagnostics",
+      "tier": "V1",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/BenchmarkControlServer.swift",
+        "FloatTabs/Diagnostics/**",
+        "FloatTabs/UI/RuntimeDiagnosticsSettingsViewController.swift",
+        "FloatTabsTests/RuntimeDiagnostics*.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/RuntimeDiagnosticsPrivacyTests",
+        "--only-testing",
+        "FloatTabsTests/RuntimeDiagnosticsRotationTests",
+        "--only-testing",
+        "FloatTabsTests/RuntimeDiagnosticsTests",
+        "--only-testing",
+        "FloatTabsTests/RuntimeDiagnosticsTraceTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-storage",
+      "tier": "V1",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/Storage/**",
+        "FloatTabsTests/WebsiteCacheCleanupTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/WebsiteCacheCleanupTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-cross-feature",
+      "tier": "V3",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs/App/AppCoordinator.swift",
+        "FloatTabs/Panel/PanelController.swift",
+        "FloatTabs/Web/SlotLifecycleCoordinator.swift",
+        "FloatTabs/Web/WebFocusRouter.swift",
+        "FloatTabs/Web/WebViewPool.swift",
+        "FloatTabsTests/WebAttentionCrossFeatureTests.swift"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--only-testing",
+        "FloatTabsTests/WebAttentionCrossFeatureTests"
+      ],
+      "timeout_minutes": 55,
+      "stages": [
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-build",
+      "tier": "V0",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs.xcodeproj/project.pbxproj",
+        "FloatTabs.xcodeproj/project.xcworkspace/**",
+        "FloatTabs/Info.plist",
+        "FloatTabs/FloatTabs.entitlements",
+        "FloatTabs/Resources/**",
+        "tools/release/**"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-build.py",
+        "build-for-testing"
+      ],
+      "timeout_minutes": 45,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "swift-integration",
+      "tier": "V3",
+      "scope": "affected",
+      "paths": [
+        "FloatTabs.xcodeproj/xcshareddata/xcschemes/**",
+        "FloatTabs.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "setup": [
+        [
+          "python3",
+          "-I",
+          "-B",
+          "tools/ci/ci-xcode-build.py",
+          "release"
+        ]
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-xcode-junit.py",
+        "--project",
+        "FloatTabs.xcodeproj",
+        "--scheme",
+        "FloatTabs",
+        "--full"
+      ],
+      "timeout_minutes": 90,
+      "stages": [
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "ci-contracts",
+      "tier": "V2",
+      "scope": "affected",
+      "paths": [
+        ".github/workflows/**",
+        ".github/ci-capabilities.json",
+        "tools/ci/**",
+        ".github/actionlint.yaml",
+        ".gitignore",
+        "tools/release/**",
+        ".github/ci-capabilities-v2.json",
+        "AGENTS.md",
+        "docs/validation/fixtures/**"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-unittest-junit.py",
+        "--pattern",
+        "test_catalog_contract.py",
+        "--pattern",
+        "test_workflow_contract.py",
+        "--pattern",
+        "test_xctest_target_inventory.py",
+        "--pattern",
+        "test_v2_catalog.py"
+      ],
+      "timeout_minutes": 10,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "app-resources",
+      "tier": "V1",
+      "scope": "affected",
+      "paths": [
+        ".github/workflows/**",
+        ".github/ci-capabilities.json",
+        "tools/ci/**",
+        ".github/actionlint.yaml",
+        ".gitignore",
+        "tools/release/**",
+        ".github/ci-capabilities-v2.json",
+        "AGENTS.md",
+        "FloatTabs/Info.plist",
+        "FloatTabs/Resources/**"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-unittest-junit.py",
+        "--pattern",
+        "test_resource_contract.py"
+      ],
+      "timeout_minutes": 10,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "benchmark-selftest",
+      "tier": "V1",
+      "scope": "affected",
+      "paths": [
+        "tools/benchmark/**"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "tools/ci/ci-unittest-junit.py",
+        "--pattern",
+        "benchmark_checks.py"
+      ],
+      "timeout_minutes": 12,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    },
+    {
+      "id": "design-reference",
+      "tier": "V0",
+      "scope": "affected",
+      "paths": [
+        "docs/uiux/**/*.html",
+        "docs/uiux/**/*.png"
+      ],
+      "runner": [
+        "macos-26"
+      ],
+      "command": [
+        "git",
+        "diff",
+        "--check",
+        "HEAD^",
+        "HEAD"
+      ],
+      "timeout_minutes": 5,
+      "stages": [
+        "milestone",
+        "ready",
+        "release"
+      ]
+    }
+  ]
+}
