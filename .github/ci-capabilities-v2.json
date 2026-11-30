@@ -59,8 +59,7 @@
       "docs/uiux/stitch_floattabs_floating_web_app_window/floattabs_primary_window_controls_reanchored_to_bottom_left/screen.png",
       "docs/uiux/stitch_floattabs_floating_web_app_window/floattabs_primary_window_refined_tabs/code.html",
       "docs/uiux/stitch_floattabs_floating_web_app_window/floattabs_primary_window_refined_tabs/screen.png",
-      "tools/benchmark/README.md",
-      "tools/ci/xctest-target-inventory.json"
+      "tools/benchmark/README.md"
     ],
     "BUILD_CONFIG": [
       "FloatTabs/Info.plist",
@@ -682,7 +681,6 @@
       "paths": [
         ".github/actionlint.yaml",
         ".github/ci-capabilities-v2.json",
-        ".github/ci-capabilities.json",
         ".github/workflows/**",
         ".gitignore",
         "AGENTS.md",
@@ -731,7 +729,6 @@
         "docs/validation/fixtures/**",
         "tools/benchmark/README.md",
         "tools/ci/**",
-        "tools/ci/xctest-target-inventory.json",
         "tools/release/**"
       ],
       "runner": [
