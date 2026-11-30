@@ -1,0 +1,34 @@
+name: V2 catalog inventory (bootstrap)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: v2-catalog-bootstrap-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  inventory:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: project
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Lost0rz-Lab/Engineering-Governance
+          ref: 11f95e02bd14250e0f4dea80d7a78c8510f2f6e5
+          persist-credentials: false
+          path: governance
+      - name: Read-only committed catalog inventory
+        run: python3 -I -B governance/skills/ci-governance/scripts/ci-router.py check-v2-catalog --repo-root project
+      - name: Verify unchanged central Xcode adapter
+        run: cmp project/tools/ci/ci-xcode-junit.py governance/skills/ci-governance/scripts/ci-xcode-junit.py
+      - name: Bootstrap contracts only (not native runtime)
+        working-directory: project
+        run: python3 -B -m unittest discover -s tools/ci/tests -p 'test_v2_bootstrap_contract.py' -v
