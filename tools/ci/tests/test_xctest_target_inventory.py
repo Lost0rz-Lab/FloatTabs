@@ -1,27 +1,13 @@
 """FloatTabs V2 adoption: prove focused target unions without changing CI execution."""
 import json
-import re
 import unittest
 from pathlib import Path
+
+from test_catalog_contract import route_matches as matches
 
 ROOT = Path(__file__).resolve().parents[3]
 BASE = json.loads((ROOT / ".github/ci-capabilities.json").read_text())
 INVENTORY = json.loads((ROOT / "tools/ci/xctest-target-inventory.json").read_text())
-
-
-def matches(pattern, path):
-    fragments = ["^"]
-    while pattern:
-        if pattern.startswith("**/"):
-            fragments.append("(?:.*/)?")
-            pattern = pattern[3:]
-        elif pattern.startswith("**"):
-            fragments.append(".*")
-            pattern = pattern[2:]
-        else:
-            char, pattern = pattern[0], pattern[1:]
-            fragments.append({"*": "[^/]*", "?": "[^/]"}.get(char, re.escape(char)))
-    return bool(re.match("".join(fragments) + "$", path))
 
 
 def targets(lane):
