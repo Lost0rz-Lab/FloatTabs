@@ -14,6 +14,10 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
     let fixedViewportWidth: Double?
     let fixedViewportHeight: Double?
     let fixedViewportFraction: ViewportFraction?
+    let fixedViewportPreset: SimpleViewportPreset?
+    let savedCustomViewportFraction: ViewportFraction?
+    let windowSizePresets: [WindowSizePreset]?
+    let fixedWindowPresetID: String?
     let isTabRailCollapsed: Bool?
     let menuBarDisplayMode: MenuBarDisplayMode?
     let attentionStyle: TabAttentionStyle?
@@ -68,6 +72,10 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
         fixedViewportWidth: Double? = nil,
         fixedViewportHeight: Double? = nil,
         fixedViewportFraction: ViewportFraction? = nil,
+        fixedViewportPreset: SimpleViewportPreset? = nil,
+        savedCustomViewportFraction: ViewportFraction? = nil,
+        windowSizePresets: [WindowSizePreset]? = nil,
+        fixedWindowPresetID: String? = nil,
         isTabRailCollapsed: Bool? = nil,
         menuBarDisplayMode: MenuBarDisplayMode? = nil,
         attentionStyle: TabAttentionStyle? = nil,
@@ -85,6 +93,10 @@ struct FloatTabsBackupPreferences: Codable, Equatable {
         self.fixedViewportWidth = fixedViewportWidth
         self.fixedViewportHeight = fixedViewportHeight
         self.fixedViewportFraction = fixedViewportFraction
+        self.fixedViewportPreset = fixedViewportPreset
+        self.savedCustomViewportFraction = savedCustomViewportFraction
+        self.windowSizePresets = windowSizePresets
+        self.fixedWindowPresetID = fixedWindowPresetID
         self.isTabRailCollapsed = isTabRailCollapsed
         self.menuBarDisplayMode = menuBarDisplayMode
         self.attentionStyle = attentionStyle
@@ -251,6 +263,9 @@ struct FloatTabsBackupService {
 
         if schemaVersion == 1 {
             let legacy = try decoder.decode(LegacyBackupDocumentV1.self, from: data)
+            if let presets = legacy.globalPreferences.windowSizePresets, !WindowSizePreset.valid(presets) {
+                throw FloatTabsBackupError.restoreFailed
+            }
             let migratedProfiles = legacy.webAppState.profiles.map { profile -> WebAppProfile in
                 var migrated = profile
                 // Historical backups never had Profile isolation. Even if a
@@ -277,6 +292,9 @@ struct FloatTabsBackupService {
         }
 
         let document = try decoder.decode(FloatTabsBackupDocument.self, from: data)
+        if let presets = document.globalPreferences.windowSizePresets, !WindowSizePreset.valid(presets) {
+            throw FloatTabsBackupError.restoreFailed
+        }
         let normalizedState = try document.webAppState.sanitizedForUse()
         return FloatTabsBackupDocument(
             schemaVersion: FloatTabsBackupDocument.currentSchemaVersion,

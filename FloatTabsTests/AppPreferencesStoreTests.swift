@@ -354,6 +354,162 @@ final class AppPreferencesStoreTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(SimpleViewportPreset.matching(second.fixedViewportSize))
     }
 
+    func testNamedPresetLifecycleMigrationAndEmptyPersistence() throws {
+        let store = AppPreferencesStore(defaults: defaults)
+        XCTAssertEqual(store.windowSizePresets, WindowSizePreset.factory)
+        let legacy = ViewportFraction(width: 0.4, height: 0.7)
+        store.savedCustomViewportFraction = legacy
+        XCTAssertEqual(store.windowSizePresets.last?.id, WindowSizePreset.legacyCustomID)
+        XCTAssertEqual(store.windowSizePresets.last?.fraction, legacy)
+        let portrait = try XCTUnwrap(store.windowSizePresets.first)
+        XCTAssertTrue(store.saveWindowPreset(name: "Reading", fraction: legacy, replacingID: portrait.id))
+        XCTAssertTrue(store.saveWindowPreset(name: "Coding", fraction: .init(width: 0.8, height: 0.9)))
+        XCTAssertTrue(store.saveWindowPreset(name: "Gemini", fraction: .init(width: 0.6, height: 0.8)))
+        XCTAssertFalse(store.saveWindowPreset(name: " coding ", fraction: legacy))
+        XCTAssertFalse(store.saveWindowPreset(name: "Portrait", fraction: legacy))
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).windowSizePresets, store.windowSizePresets)
+        XCTAssertEqual(store.windowSizePresets.first?.id, portrait.id)
+        XCTAssertNil(store.windowSizePresets.first?.standard)
+        XCTAssertTrue(store.renameWindowPreset(id: portrait.id, name: "Tall"))
+        XCTAssertTrue(store.deleteWindowPreset(id: portrait.id))
+        XCTAssertFalse(AppPreferencesStore(defaults: defaults).windowSizePresets.contains { $0.id == portrait.id })
+        XCTAssertTrue(store.saveWindowPreset(name: "Portrait", fraction: legacy))
+        XCTAssertEqual(store.windowSizePresets.last?.id, portrait.id)
+        XCTAssertTrue(store.resetFactoryWindowPresets())
+        XCTAssertEqual(Array(store.windowSizePresets.prefix(3)), WindowSizePreset.factory)
+        XCTAssertEqual(store.windowSizePresets.count, 6)
+        for item in store.windowSizePresets { XCTAssertTrue(store.deleteWindowPreset(id: item.id)) }
+        XCTAssertTrue(AppPreferencesStore(defaults: defaults).windowSizePresets.isEmpty)
+        XCTAssertTrue(store.resetFactoryWindowPresets())
+        XCTAssertEqual(store.windowSizePresets, WindowSizePreset.factory)
+    }
+
+    func testRestoringPresetLibraryUsesExplicitEmptyAndMigratesOldBackup() throws {
+        let store = AppPreferencesStore(defaults: defaults)
+        let legacy = ViewportFraction(width: 0.5, height: 0.8)
+        store.savedCustomViewportFraction = legacy
+        let upgraded = AppPreferencesStore(defaults: defaults)
+        XCTAssertNotNil(defaults.data(forKey: AppPreferencesStore.windowSizePresetsKey))
+        XCTAssertEqual(upgraded.windowSizePresets.last?.fraction, legacy)
+        upgraded.restoreWindowSizing(followPreferredSize: true, fixedSize: nil, fixedFraction: nil,
+                                     savedCustom: legacy, presets: [])
+        XCTAssertTrue(AppPreferencesStore(defaults: defaults).windowSizePresets.isEmpty)
+        upgraded.restoreWindowSizing(followPreferredSize: true, fixedSize: nil, fixedFraction: nil,
+                                     savedCustom: legacy)
+        XCTAssertEqual(upgraded.windowSizePresets, WindowSizePreset.migrated(legacy: legacy))
+    }
+
+    func testNamedPresetSnapshotAndFixedSelectionRemainIndependent() throws {
+        let store = AppPreferencesStore(defaults: defaults)
+        let frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let preset = WindowSizePreset.factory[1]
+        let original = preset.applying(to: .canonicalDefault, visibleFrame: frame)
+        XCTAssertEqual(original.sizePreset, .wide)
+        XCTAssertEqual(original.windowPresetID, preset.id)
+        store.applyFixedWindowPreset(preset, visibleFrame: frame)
+        XCTAssertEqual(store.fixedViewportPreset, .wide)
+        XCTAssertEqual(store.fixedWindowPresetID, preset.id)
+        let fraction = ViewportFraction(width: 0.6, height: 0.8)
+        XCTAssertTrue(store.saveWindowPreset(name: preset.displayName, fraction: fraction, replacingID: preset.id))
+        let updatedPreset = try XCTUnwrap(store.windowSizePresets.first { $0.id == preset.id })
+        XCTAssertFalse(updatedPreset.matches(original))
+        XCTAssertEqual(store.fixedViewportPreset, .wide)
+        let applied = updatedPreset.applying(to: original, visibleFrame: frame)
+        XCTAssertEqual(applied.customViewportFraction, fraction)
+        XCTAssertEqual(applied.windowPresetID, preset.id)
+        XCTAssertFalse(applied.requiresWebViewRebuild(comparedTo: original))
+        XCTAssertEqual(try JSONDecoder().decode(WebRenderingProfile.self, from: JSONEncoder().encode(applied)), applied)
+        XCTAssertNil(applied.settingViewport(CGSize(width: 700, height: 800)).windowPresetID)
+        XCTAssertTrue(store.deleteWindowPreset(id: preset.id))
+        XCTAssertEqual(applied.customViewportFraction, fraction)
+        XCTAssertEqual(store.fixedViewportPreset, .wide)
+    }
+
+    func testUnreadablePresetLibraryIsNotSilentlyOverwritten() {
+        let store = AppPreferencesStore(defaults: defaults)
+        let invalid = Data("invalid".utf8)
+        defaults.set(invalid, forKey: AppPreferencesStore.windowSizePresetsKey)
+        XCTAssertFalse(store.canEditWindowPresets)
+        XCTAssertFalse(store.saveWindowPreset(name: "New", fraction: .init(width: 0.5, height: 0.5)))
+        XCTAssertFalse(store.resetFactoryWindowPresets())
+        XCTAssertEqual(defaults.data(forKey: AppPreferencesStore.windowSizePresetsKey), invalid)
+        let frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        store.applyFixedWindowPreset(WindowSizePreset.factory[1], visibleFrame: frame)
+        let fixedSize = store.fixedViewportSize
+        let fixedID = store.fixedWindowPresetID
+        XCTAssertTrue(store.recoverUnreadableWindowPresets())
+        XCTAssertEqual(store.windowSizePresets, WindowSizePreset.factory)
+        XCTAssertEqual(store.fixedViewportSize, fixedSize)
+        XCTAssertEqual(store.fixedWindowPresetID, fixedID)
+        XCTAssertEqual(defaults.array(forKey: AppPreferencesStore.unreadableWindowPresetsRecoveryKey) as? [Data], [invalid])
+        XCTAssertFalse(store.recoverUnreadableWindowPresets(), "Recovery must not replace a readable library")
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).windowSizePresets, WindowSizePreset.factory)
+    }
+
+    func testSaveDialogRejectsEmptyAndStaleNamesAndUsesStableIdentity() throws {
+        let store = AppPreferencesStore(defaults: defaults)
+        let original = store.windowSizePresets
+        let fraction = ViewportFraction(width: 0.6, height: 0.8)
+        XCTAssertFalse(WindowPresetSaveDialog.commit(name: " ", originalPresets: original, store: store, fraction: fraction))
+        XCTAssertTrue(WindowPresetSaveDialog.commit(name: original[1].displayName, originalPresets: original, store: store, fraction: fraction))
+        XCTAssertEqual(store.windowSizePresets[1].id, original[1].id)
+        XCTAssertNil(store.windowSizePresets[1].name, "Replacing a localized factory name must not turn it into an explicit rename")
+        XCTAssertFalse(WindowPresetSaveDialog.commit(name: original[1].displayName, originalPresets: original, store: store, fraction: fraction))
+        XCTAssertTrue(WindowPresetSaveDialog.commit(name: "New", originalPresets: store.windowSizePresets, store: store, fraction: fraction))
+        XCTAssertEqual(store.windowSizePresets.count, 4)
+        XCTAssertFalse(WindowPresetSaveDialog.commit(name: "New", originalPresets: original, store: store, fraction: fraction))
+    }
+
+    func testSavedCustomViewportPersistsIndependentlyOfFixedSize() {
+        let store = AppPreferencesStore(defaults: defaults)
+        let shared = ViewportFraction(width: 0.43, height: 0.77)
+        XCTAssertNil(store.savedCustomViewportFraction)
+        store.savedCustomViewportFraction = shared
+        store.fixedViewportFraction = ViewportFraction(width: 0.6, height: 0.8)
+        store.fixedViewportSize = SimpleViewportPreset.wide.size!
+        let restored = AppPreferencesStore(defaults: defaults)
+        XCTAssertEqual(restored.savedCustomViewportFraction, shared)
+        XCTAssertEqual(restored.fixedViewportPreset, .wide)
+        restored.savedCustomViewportFraction = nil
+        XCTAssertNil(AppPreferencesStore(defaults: defaults).savedCustomViewportFraction)
+    }
+
+    func testRestoreWindowSizingPublishesOneCompleteState() {
+        let store = AppPreferencesStore(defaults: defaults)
+        final class Counter: @unchecked Sendable {
+            var mode = 0
+            var fixed = 0
+        }
+        let count = Counter()
+        let modeObserver = NotificationCenter.default.addObserver(
+            forName: .floatTabsWindowSizeModeDidChange, object: store, queue: nil
+        ) { _ in count.mode += 1 }
+        let fixedObserver = NotificationCenter.default.addObserver(
+            forName: .floatTabsFixedWindowSizeDidChange, object: store, queue: nil
+        ) { _ in count.fixed += 1 }
+        defer {
+            NotificationCenter.default.removeObserver(modeObserver)
+            NotificationCenter.default.removeObserver(fixedObserver)
+        }
+        let custom = ViewportFraction(width: 0.4, height: 0.8)
+        let fixed = ViewportFraction(width: 0.6, height: 0.7)
+        store.restoreWindowSizing(followPreferredSize: false, fixedSize: CGSize(width: 777, height: 666),
+                                  fixedFraction: fixed, savedCustom: custom, fixedPreset: .custom)
+        XCTAssertEqual(count.mode, 1)
+        XCTAssertEqual(count.fixed, 0)
+        XCTAssertEqual(store.windowSizeMode, .fixed)
+        XCTAssertEqual(store.fixedViewportFraction, fixed)
+        XCTAssertEqual(store.savedCustomViewportFraction, custom)
+        store.setFixedViewport(size: SimpleViewportPreset.wide.size!, fraction: nil)
+        XCTAssertEqual(store.fixedViewportPreset, .custom, "Manual dimensions are not a named preset")
+        XCTAssertEqual(count.fixed, 1)
+        XCTAssertEqual(AppPreferencesStore(defaults: defaults).fixedViewportPreset, .custom)
+        store.fixedViewportSize = SimpleViewportPreset.wide.size!
+        XCTAssertEqual(store.fixedViewportPreset, .wide)
+        XCTAssertEqual(count.fixed, 2)
+        XCTAssertEqual(store.savedCustomViewportFraction, custom)
+    }
+
     func testFixedCustomFractionPersistsAndPresetSelectionClearsIt() {
         let store = AppPreferencesStore(defaults: defaults)
         store.fixedViewportFraction = ViewportFraction(width: 0.4, height: 0.8)

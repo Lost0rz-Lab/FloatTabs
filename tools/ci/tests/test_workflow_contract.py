@@ -27,6 +27,7 @@ class GovernedCIWorkflowContractTests(unittest.TestCase):
         self.assertIn("repository: Lost0rz-Lab/Engineering-Governance", MACOS_CI)
         self.assertIn("ref: f873ffb0e6482a2cde794c8adc8e996d1f1d6d30", MACOS_CI)
         self.assertIn("governance/skills/ci-governance/scripts/ci-router.py", MACOS_CI)
+        self.assertNotIn("Lost0rz/Engineering-Governance", MACOS_CI)
         self.assertIn("capabilities_path: .github/ci-capabilities.json", MACOS_CI)
         self.assertIn("github.event.pull_request.draft == false", MACOS_CI)
         self.assertNotIn("classify_macos_ci_scope.py", MACOS_CI)

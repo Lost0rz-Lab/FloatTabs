@@ -459,6 +459,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var preferredPanelSize: NSSize?
     private var hasPositionedPanel = false
     private var isCommittingManualResize = false
+    private var isCommittingWindowSizePreset = false
+    private var screenSizeReconciliationScheduled = false
     private var lastSynchronizedActiveID: UUID?
     private var lastSynchronizedActiveProfile: WebAppProfile?
     private let preferencesStore: AppPreferencesStore
@@ -1468,9 +1470,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             self?.handleManualResizeEnded()
         }
         sourceHostController.onMoveEnded = { [weak self] in
-            guard let self, !self.sourceHostController.isSessionLocked else { return }
-            self.clampPanelToConnectedScreens()
-            self.persistPanelFrame()
+            self?.scheduleScreenSizeReconciliation()
         }
         rootView.fullscreenExitPlaceholderView.onExitFullscreen = { [weak self] in
             self?.sourceHostController.requestFullscreenExit()
@@ -2687,8 +2687,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func restoreStoredWebAppState(_ state: StoredWebAppState) -> Bool {
+    func restoreStoredWebAppState(_ state: StoredWebAppState, deferWindowSizing: Bool = false) -> Bool {
         guard !sourceHostController.isSessionLocked else { return false }
+        let previousSizeCommit = isCommittingWindowSizePreset
+        if deferWindowSizing { isCommittingWindowSizePreset = true }
+        defer { isCommittingWindowSizePreset = previousSizeCommit }
 
         let existingIDs = Set(tabStore.profiles.map(\.id))
         guard tabStore.replaceStoredState(state, notifyOnSuccess: false) else {
@@ -3345,7 +3348,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         rootView.webPanelContainerView.debugTriggerRestoringReload()
     }
 
-    var debugAppliedBorderTheme: PanelBorderTheme { rootView.interactionBorderView.appliedThemeForTesting }
+    func debugWindowSizeMenu(for id: UUID) -> NSMenu? {
+        rootView.externalControlZoneView.tabView(for: id)?
+            .makeContextMenu().items.first(where: { $0.title == L10n.tr("Window Size", "窗口尺寸") })?.submenu
+    }
+
+    var debugWindowPresetSheetHost: NSWindow? {
+        modalPresentationHostWindow()
+    }
 
     var debugPanelFrame: NSRect {
         panel.frame
@@ -3653,6 +3663,10 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     @objc private func windowSizeModeDidChange(_ notification: Notification) {
         synchronizeWindowSizeMode()
+        guard !sourceHostController.isSessionLocked else {
+            shouldClampAfterFullscreen = true
+            return
+        }
         switch preferencesStore.windowSizeMode {
         case .perWebApp:
             if let active = tabStore.activeProfile {
@@ -3664,11 +3678,9 @@ final class PanelController: NSObject, NSWindowDelegate {
                 applySharedFixedViewport(resolvedFixedViewport(), animated: panel.isVisible)
             } else {
                 let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
-                if let visible = sizingVisibleFrame {
-                    preferencesStore.fixedViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visible)
-                } else {
-                    preferencesStore.fixedViewportSize = viewport
-                }
+                preferencesStore.setFixedViewport(size: viewport, fraction: sizingVisibleFrame.map {
+                    ViewportFraction(viewport: viewport, visibleFrame: $0)
+                })
             }
         }
     }
@@ -3676,6 +3688,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     @objc private func fixedWindowSizeDidChange(_ notification: Notification) {
         guard !isCommittingManualResize,
               preferencesStore.windowSizeMode == .fixed else { return }
+        guard !sourceHostController.isSessionLocked else {
+            shouldClampAfterFullscreen = true
+            return
+        }
         applySharedFixedViewport(resolvedFixedViewport(), animated: panel.isVisible)
     }
 
@@ -3710,19 +3726,28 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func synchronizeBorderTheme() {
-        // Group accent belongs to the group control only. The outer frame
-        // and rail controls always follow the global appearance preference.
-        let theme = preferencesStore.borderTheme
-        let customColor = preferencesStore.customBorderColor
-        rootView.interactionBorderView.apply(theme: theme, customColor: customColor)
-        sourceHostController.railFoldControl.apply(theme: theme, customColor: customColor)
-        rootView.companionRailFoldControlView.apply(theme: theme, customColor: customColor)
+        let resolved = tabStore.effectiveBorderAppearance(
+            globalTheme: preferencesStore.borderTheme,
+            globalCustomColor: preferencesStore.customBorderColor
+        )
+        rootView.interactionBorderView.apply(
+            theme: resolved.theme,
+            customColor: resolved.customColor
+        )
+        sourceHostController.railFoldControl.apply(
+            theme: resolved.theme,
+            customColor: resolved.customColor
+        )
+        rootView.companionRailFoldControlView.apply(
+            theme: resolved.theme,
+            customColor: resolved.customColor
+        )
         synchronizeGroupIndicators()
     }
 
     private func synchronizeWindowSizeMode() {
         rootView.externalControlZoneView.setWindowSizeEditingEnabled(
-            preferencesStore.windowSizeMode == .perWebApp
+            preferencesStore.windowSizeMode == .perWebApp && !sourceHostController.isSessionLocked
         )
     }
 
@@ -3755,18 +3780,14 @@ final class PanelController: NSObject, NSWindowDelegate {
                 renderingProfile: profile.renderingProfile.settingWebsiteMode(mode)
             )
         }
+        rail.windowPresetsProvider = { [weak self] in
+            self?.preferencesStore.windowSizePresets ?? []
+        }
         rail.onSetWindowSize = { [weak self] id, preset in
-            guard let self,
-                  self.preferencesStore.windowSizeMode == .perWebApp,
-                  let profile = self.tabStore.profiles.first(where: { $0.id == id }),
-                  preset.size != nil,
-                  self.tabStore.updateRenderingProfile(
-                    id: id,
-                    renderingProfile: profile.renderingProfile.settingSimplePreset(preset)
-                  ) else { return }
-            if self.tabStore.activeTabID == id {
-                self.applyPreferredViewport(self.resolvedViewport(profile.renderingProfile.settingSimplePreset(preset)))
-            }
+            self?.setWindowSizePreset(preset, for: id)
+        }
+        rail.onSaveCurrentWindowSize = { [weak self] id in
+            self?.presentSaveWindowPreset(for: id)
         }
         rail.onSetZoom = { [weak self] id, zoom in
             _ = self?.tabStore.updateZoom(id: id, zoom: zoom)
@@ -3800,6 +3821,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         rail.onMoveSlotToGroup = { [weak self] slotID, groupID in
             _ = self?.tabStore.moveSlotToGroup(slotID: slotID, groupID: groupID)
+        }
+        rail.onCreateGroupForSlot = { [weak self] slotID in
+            self?.presentGroupEditorSheet(editingGroupID: nil, isCreating: true, movingSlotID: slotID)
         }
         rail.onSelectGroup = { [weak self] groupID in
             _ = self?.tabStore.selectGroup(id: groupID)
@@ -3895,6 +3919,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         pruneRuntimeReadiness(validSlotIDs: validSlotIDs)
 
         guard let activeProfile = tabStore.activeProfile else {
+            if preferencesStore.windowSizeMode == .perWebApp {
+                preferredPanelSize = nil
+            }
             pendingColdUnreadAcknowledgement = nil
             if let previous = lastSynchronizedActiveProfile {
                 slotLifecycleCoordinator.deactivate(profile: previous)
@@ -3915,7 +3942,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             slotLifecycleCoordinator.deactivate(profile: previous)
         }
 
-        if activeChanged, hasPositionedPanel, preferencesStore.followPreferredSize {
+        if activeChanged, hasPositionedPanel, preferencesStore.followPreferredSize,
+           !isCommittingWindowSizePreset, !isCommittingManualResize {
             applyPreferredViewport(resolvedViewport(activeProfile.renderingProfile))
         }
 
@@ -4246,6 +4274,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
         if request.surface == .standard,
            preferencesStore.windowSizeMode == .perWebApp,
+           !isCommittingWindowSizePreset, !isCommittingManualResize,
            preferredPanelSize != selectedViewportPanelSize {
             applyPreferredViewport(resolvedViewport(profile.renderingProfile))
         }
@@ -6296,6 +6325,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             includesDefaultProfile: !tabStore.isDefaultBrowserProfileDeleted,
             initialBrowserProfileID: tabStore.defaultNewSlotBrowserProfileID,
             allowsWindowSizeEditing: preferencesStore.windowSizeMode == .perWebApp,
+            windowPresets: preferencesStore.windowSizePresets,
             bookmarkFolders: tabStore.orderedBookmarkFolders,
             bookmarks: tabStore.orderedBookmarks,
             onManageBookmarks: { [weak self] in
@@ -6350,6 +6380,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             includesDefaultProfile: !tabStore.isDefaultBrowserProfileDeleted || profile.browserProfileID == nil,
             allowsBrowserProfileEditing: true,
             allowsWindowSizeEditing: preferencesStore.windowSizeMode == .perWebApp,
+            windowPresets: preferencesStore.windowSizePresets,
             attachedTo: modalHost
         ) { [weak self] value in
             Task { @MainActor [weak self] in
@@ -6673,7 +6704,45 @@ final class PanelController: NSObject, NSWindowDelegate {
         rootView.externalControlZoneView.setModalPresentationActive(false)
     }
 
+    private func setWindowSizePreset(_ presetID: String, for id: UUID) {
+        guard preferencesStore.windowSizeMode == .perWebApp,
+              !sourceHostController.isSessionLocked,
+              let profile = tabStore.profiles.first(where: { $0.id == id }),
+              let preset = preferencesStore.windowSizePresets.first(where: { $0.id == presetID }),
+              let visible = sizingVisibleFrame else { return }
+        let updated = preset.applying(to: profile.renderingProfile, visibleFrame: visible)
+        isCommittingWindowSizePreset = true
+        let committed = tabStore.updateRenderingProfile(id: id, renderingProfile: updated)
+        isCommittingWindowSizePreset = false
+        guard committed else { return }
+        if tabStore.activeTabID == id {
+            applyPreferredViewport(resolvedViewport(updated))
+        }
+    }
+
+    /// Capture the floating window, never the settings window or an inactive Tab.
+    func currentWindowPresetFraction() -> ViewportFraction? {
+        guard !sourceHostController.isSessionLocked,
+              hasPositionedPanel, requestedVisibility,
+              let visible = sizingVisibleFrame else { return nil }
+        return ViewportFraction(viewport: PanelMetrics.viewportSize(forPanelSize: panel.frame.size),
+                                visibleFrame: visible)
+    }
+
+    private func presentSaveWindowPreset(for id: UUID) {
+        guard preferencesStore.windowSizeMode == .perWebApp,
+              tabStore.activeTabID == id,
+              let fraction = currentWindowPresetFraction(),
+              let host = modalPresentationHostWindow(), host.attachedSheet == nil else { return }
+        beginRailModalInteraction()
+        WindowPresetSaveDialog.present(attachedTo: host, store: preferencesStore, fraction: fraction) { [weak self] in
+            self?.endRailModalInteraction()
+        }
+    }
+
     private func handleManualResizeEnded() {
+        isCommittingManualResize = true
+        defer { isCommittingManualResize = false }
         clampPanelToConnectedScreens(preservingPreferredSize: false)
         let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
 
@@ -6682,7 +6751,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             if let active = tabStore.activeProfile {
                 let previousViewport = resolvedViewport(active.renderingProfile)
                 var updated = active.renderingProfile.settingViewport(viewport)
-                if let visibleFrame = panel.screen?.visibleFrame {
+                if let visibleFrame = sizingVisibleFrame {
                     updated.customViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visibleFrame)
                 }
                 if !tabStore.updateRenderingProfile(id: active.id, renderingProfile: updated) {
@@ -6691,12 +6760,9 @@ final class PanelController: NSObject, NSWindowDelegate {
                 }
             }
         case .fixed:
-            isCommittingManualResize = true
-            preferencesStore.fixedViewportSize = viewport
-            if let visibleFrame = panel.screen?.visibleFrame {
-                preferencesStore.fixedViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visibleFrame)
-            }
-            isCommittingManualResize = false
+            preferencesStore.setFixedViewport(size: viewport, fraction: sizingVisibleFrame.map {
+                ViewportFraction(viewport: viewport, visibleFrame: $0)
+            })
         }
         preferredPanelSize = panel.frame.size
         persistPanelFrame()
@@ -6769,11 +6835,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             applySharedFixedViewport(resolvedFixedViewport(), animated: false)
         } else {
             let viewport = PanelMetrics.viewportSize(forPanelSize: panel.frame.size)
-            if let visible = sizingVisibleFrame {
-                preferencesStore.fixedViewportFraction = ViewportFraction(viewport: viewport, visibleFrame: visible)
-            } else {
-                preferencesStore.fixedViewportSize = viewport
-            }
+            preferencesStore.setFixedViewport(size: viewport, fraction: sizingVisibleFrame.map {
+                ViewportFraction(viewport: viewport, visibleFrame: $0)
+            })
         }
     }
 
@@ -7510,9 +7574,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let fallbackScreen = ScreenPositioning.targetScreen(screens: screens) else { return }
 
         let destination = ScreenPositioning.bestVisibleFrame(for: panel.frame, visibleFrames: screens.map(\.visibleFrame)) ?? fallbackScreen.visibleFrame
-        refreshPreferredPanelSizeFromModel(on: destination)
         let clamped: NSRect
         if preservingPreferredSize {
+            refreshPreferredPanelSizeFromModel(on: destination)
             clamped = ScreenPositioning.relocatedFrame(
                 frameWithPreferredSize(panel.frame),
                 visibleFrames: [destination],
@@ -7558,7 +7622,10 @@ final class PanelController: NSObject, NSWindowDelegate {
             guard preferencesStore.hasStoredFixedViewportSize else { return }
             preferredPanelSize = PanelMetrics.panelSize(forViewport: resolvedFixedViewport(on: frame))
         case .perWebApp:
-            guard let activeProfile = tabStore.activeProfile else { return }
+            guard let activeProfile = tabStore.activeProfile else {
+                preferredPanelSize = nil
+                return
+            }
             preferredPanelSize = PanelMetrics.panelSize(forViewport: resolvedViewport(activeProfile.renderingProfile, on: frame))
         }
     }
@@ -7579,12 +7646,20 @@ final class PanelController: NSObject, NSWindowDelegate {
 #if DEBUG
         if debugTargetVisibleFrameOverride != nil { return }
 #endif
-        // Reconcile after AppKit finishes its screen-change transaction.
+        scheduleScreenSizeReconciliation()
+    }
+
+    private func scheduleScreenSizeReconciliation() {
+        guard !screenSizeReconciliationScheduled else { return }
+        screenSizeReconciliationScheduled = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.requestedVisibility,
+            guard let self else { return }
+            self.screenSizeReconciliationScheduled = false
+            guard self.requestedVisibility, self.hasPositionedPanel,
                   !self.sourceHostController.isSessionLocked,
                   NSEvent.pressedMouseButtons & 1 == 0 else { return }
             self.clampPanelToConnectedScreens()
+            self.persistPanelFrame()
         }
     }
 
@@ -7604,6 +7679,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func handleSourceSessionLockChange(isLocked: Bool) {
         rootView.externalControlZoneView.setBrowserProfileAssignmentEnabled(!isLocked)
         rootView.externalControlZoneView.setBrowserProfileDuplicationEnabled(!isLocked)
+        synchronizeWindowSizeMode()
         if isLocked {
             let fullscreenDismissTrace: RuntimeDiagnosticTrace? =
                 requestedVisibility && !isPinned
@@ -8022,7 +8098,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
     }
 
-    private func presentGroupEditorSheet(editingGroupID: UUID?, isCreating: Bool) {
+    private func presentGroupEditorSheet(editingGroupID: UUID?, isCreating: Bool, movingSlotID: UUID? = nil) {
+        if let movingSlotID {
+            guard isCreating, tabStore.profiles.contains(where: { $0.id == movingSlotID }) else { return }
+        }
         guard let modalHost = modalPresentationHostWindow(),
               modalHost.attachedSheet == nil else {
             return
@@ -8048,16 +8127,20 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         let initialCustomColor = initialCustomHex
             .flatMap(AppPreferencesStore.color(fromHex:))
-            ?? .systemBlue
+            ?? preferencesStore.customBorderColor
 
         let alert = NSAlert()
-        alert.messageText = isCreating
-            ? L10n.tr("New Tab Group", "新建标签分组")
-            : L10n.tr("Edit Group & Color", "编辑分组与颜色")
+        alert.messageText = movingSlotID != nil
+            ? L10n.tr("New Group & Move Tab", "新建分组并移动标签页")
+            : (isCreating
+                ? L10n.tr("New Tab Group", "新建标签分组")
+                : L10n.tr("Edit Group & Border", "编辑分组与边框"))
         alert.addButton(
-            withTitle: isCreating
-                ? L10n.tr("Create Group", "创建分组")
-                : L10n.tr("Save Changes", "保存更改")
+            withTitle: movingSlotID != nil
+                ? L10n.tr("Create & Move", "创建并移动")
+                : (isCreating
+                    ? L10n.tr("Create Group", "创建分组")
+                    : L10n.tr("Save Changes", "保存更改"))
         )
         alert.addButton(withTitle: L10n.tr("Cancel", "取消"))
 
@@ -8098,7 +8181,8 @@ final class PanelController: NSObject, NSWindowDelegate {
                         name: trimmedName,
                         borderTheme: values.theme,
                         customBorderColorHex: customHex,
-                        selectImmediately: true
+                        selectImmediately: movingSlotID == nil,
+                        movingSlotID: movingSlotID
                     ) != nil
                 } else {
                     succeeded = self.tabStore.updateGroup(
@@ -8294,7 +8378,7 @@ private final class GroupBorderEditorAccessoryHelper: NSObject {
     ) {
         self.nameField = NSTextField(string: initialName)
         self.overrideCheckbox = NSButton(
-            checkboxWithTitle: L10n.tr("Custom Color for This Group Label", "为此分组标签单独指定颜色"),
+            checkboxWithTitle: L10n.tr("Custom Border Color for This Group", "为此分组单独指定边框颜色"),
             target: nil,
             action: nil
         )

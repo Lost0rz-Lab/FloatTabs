@@ -52,6 +52,14 @@ enum SimpleViewportPreset: String, Codable, CaseIterable {
 
     var presentationPreset: Self { self == .medium ? .small : self }
 
+    var presetOrientation: DeviceOrientation? {
+        switch self {
+        case .small, .medium: return .portrait
+        case .wide, .large: return .landscape
+        case .custom: return nil
+        }
+    }
+
     var displayName: String {
         switch self {
         case .small, .medium: return L10n.tr("Portrait", "竖屏")
@@ -249,6 +257,91 @@ enum ZoomSteps {
     }
 }
 
+
+/// A reusable name and responsive size definition. Applied windows retain their
+/// own size snapshot; the ID is only a presentation identity, never a live link.
+struct WindowSizePreset: Codable, Equatable {
+    let id: String
+    var name: String?
+    var standard: SimpleViewportPreset?
+    var fraction: ViewportFraction?
+
+    static let factory: [Self] = [
+        .init(id: "factory-portrait", name: nil, standard: .small, fraction: nil),
+        .init(id: "factory-landscape", name: nil, standard: .wide, fraction: nil),
+        .init(id: "factory-large", name: nil, standard: .large, fraction: nil),
+    ]
+
+    static let legacyCustomID = "legacy-custom"
+
+    // Reserve the original bilingual factory names for their own identities.
+    // Reset and a language change must never introduce a duplicate name.
+    private static let factoryNames: [String: [String]] = [
+        "factory-portrait": ["Portrait", "竖屏"],
+        "factory-landscape": ["Landscape", "横屏"],
+        "factory-large": ["Large", "大窗口"],
+    ]
+
+    var displayName: String {
+        name ?? Self.factory.first(where: { $0.id == id })?.standard?.displayName ?? id
+    }
+
+    static func nameKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    static func factoryID(forName name: String) -> String? {
+        let key = nameKey(name)
+        return factoryNames.first(where: { _, names in names.contains(where: { nameKey($0) == key }) })?.key
+    }
+
+    static func valid(_ items: [Self]) -> Bool {
+        var ids = Set<String>()
+        var names = Set<String>()
+        return items.allSatisfy { item in
+            let factoryItem = factory.first(where: { $0.id == item.id })
+            return !item.id.isEmpty && ids.insert(item.id).inserted
+                && (item.name != nil || factoryItem != nil)
+                && !nameKey(item.displayName).isEmpty
+                && names.insert(nameKey(item.displayName)).inserted
+                && !factoryNames.contains(where: { owner, labels in
+                    owner != item.id && labels.contains(where: { nameKey($0) == nameKey(item.displayName) })
+                })
+                && ((item.standard == nil) != (item.fraction == nil))
+                && (item.standard == nil || item.standard == factoryItem?.standard)
+        }
+    }
+
+    static func migrated(legacy: ViewportFraction?) -> [Self] {
+        factory + (legacy.map { [.init(id: legacyCustomID, name: L10n.tr("Custom", "自定义"), standard: nil, fraction: $0)] } ?? [])
+    }
+
+    func matches(_ profile: WebRenderingProfile) -> Bool {
+        guard profile.devicePresetID == nil else { return false }
+        if let id = profile.windowPresetID, id != self.id { return false }
+        return matches(preset: profile.sizePreset, fraction: profile.customViewportFraction)
+    }
+
+    func matches(preset: SimpleViewportPreset, fraction: ViewportFraction?) -> Bool {
+        if let standard { return preset.presentationPreset == standard && fraction == nil }
+        return preset == .custom && fraction != nil && fraction == self.fraction
+    }
+
+    func applying(to profile: WebRenderingProfile, visibleFrame: CGRect) -> WebRenderingProfile {
+        var updated: WebRenderingProfile
+        if let standard {
+            updated = profile.settingSimplePreset(standard)
+        } else if let fraction {
+            let size = ScreenPositioning.responsiveViewport(preset: .custom, custom: fraction,
+                legacySize: profile.viewportSize, visibleFrame: visibleFrame)
+            updated = profile.settingViewport(size)
+            updated.customViewportFraction = fraction
+        } else { return profile }
+        updated.windowPresetID = id
+        return updated
+    }
+}
+
 struct WebRenderingProfile: Codable, Equatable {
     static let minimumViewportSize = CGSize(width: 320, height: 400)
 
@@ -262,6 +355,7 @@ struct WebRenderingProfile: Codable, Equatable {
     var viewportHeight: CGFloat
     var zoom: CGFloat
     var customViewportFraction: ViewportFraction? = nil
+    var windowPresetID: String? = nil
 
     static let canonicalDefault = WebRenderingProfile(
         websiteMode: .desktop,
@@ -320,6 +414,7 @@ struct WebRenderingProfile: Codable, Equatable {
         }
 
         if let device = DevicePresetCatalog.preset(id: copy.devicePresetID) {
+            copy.windowPresetID = nil
             copy.customViewportFraction = nil
             copy.sizePreset = .custom
             let size = device.size(for: copy.orientation)
@@ -331,6 +426,9 @@ struct WebRenderingProfile: Codable, Equatable {
                 copy.customViewportFraction = nil
                 copy.viewportWidth = presetSize.width
                 copy.viewportHeight = presetSize.height
+                if let orientation = copy.sizePreset.presetOrientation {
+                    copy.orientation = orientation
+                }
             }
         }
 
@@ -356,12 +454,13 @@ struct WebRenderingProfile: Codable, Equatable {
     func settingSimplePreset(_ preset: SimpleViewportPreset) -> WebRenderingProfile {
         var copy = self
         copy.sizePreset = preset
+        copy.windowPresetID = nil
         copy.customViewportFraction = nil
         copy.devicePresetID = nil
         if let size = preset.size {
             copy.viewportWidth = size.width
             copy.viewportHeight = size.height
-            copy.orientation = size.width > size.height ? .landscape : .portrait
+            copy.orientation = preset.presetOrientation ?? copy.orientation
         }
         return copy.normalized()
     }
@@ -373,6 +472,7 @@ struct WebRenderingProfile: Codable, Equatable {
         guard let device = DevicePresetCatalog.preset(id: id) else { return self }
         var copy = self
         copy.sizePreset = .custom
+        copy.windowPresetID = nil
         copy.customViewportFraction = nil
         copy.devicePresetID = device.id
         copy.orientation = orientation
@@ -391,6 +491,7 @@ struct WebRenderingProfile: Codable, Equatable {
             copy.viewportHeight = size.height
         } else if copy.orientation != orientation {
             copy.orientation = orientation
+            copy.windowPresetID = nil
             copy.customViewportFraction = nil
             swap(&copy.viewportWidth, &copy.viewportHeight)
             copy.sizePreset = .custom
@@ -401,6 +502,7 @@ struct WebRenderingProfile: Codable, Equatable {
     func settingViewport(_ size: CGSize) -> WebRenderingProfile {
         var copy = self
         copy.sizePreset = .custom
+        copy.windowPresetID = nil
         copy.customViewportFraction = nil
         copy.devicePresetID = nil
         copy.viewportWidth = max(size.width, Self.minimumViewportSize.width)
@@ -433,6 +535,7 @@ struct WebRenderingProfile: Codable, Equatable {
         case viewportWidth
         case viewportHeight
         case customViewportFraction
+        case windowPresetID
         case zoom
 
         // Stage 2 / original Stage 3 compatibility fields.
@@ -461,7 +564,8 @@ struct WebRenderingProfile: Codable, Equatable {
         viewportWidth: CGFloat,
         viewportHeight: CGFloat,
         zoom: CGFloat,
-        customViewportFraction: ViewportFraction? = nil
+        customViewportFraction: ViewportFraction? = nil,
+        windowPresetID: String? = nil
     ) {
         self.websiteMode = websiteMode
         self.browserIdentity = browserIdentity
@@ -473,6 +577,7 @@ struct WebRenderingProfile: Codable, Equatable {
         self.viewportHeight = viewportHeight
         self.zoom = zoom
         self.customViewportFraction = customViewportFraction
+        self.windowPresetID = windowPresetID
     }
 
     init(from decoder: Decoder) throws {
@@ -519,6 +624,7 @@ struct WebRenderingProfile: Codable, Equatable {
         viewportHeight = height
         zoom = decodedZoom
         customViewportFraction = try container.decodeIfPresent(ViewportFraction.self, forKey: .customViewportFraction)
+        windowPresetID = try container.decodeIfPresent(String.self, forKey: .windowPresetID)
         self = normalized()
     }
 
@@ -535,5 +641,6 @@ struct WebRenderingProfile: Codable, Equatable {
         try container.encode(profile.viewportHeight, forKey: .viewportHeight)
         try container.encode(profile.zoom, forKey: .zoom)
         try container.encodeIfPresent(profile.customViewportFraction, forKey: .customViewportFraction)
+        try container.encodeIfPresent(profile.windowPresetID, forKey: .windowPresetID)
     }
 }
